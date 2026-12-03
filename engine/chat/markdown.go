@@ -33,14 +33,21 @@ var (
 	mdLeadBold = regexp.MustCompile(`^\*\*([^*\n]{1,80}?)\*\*(:)\s+(.*)$|^\*\*([^*\n]{1,80}?:)\*\*\s+(.*)$`)
 	mdNextHead = regexp.MustCompile(`(?i)^\s*(?:#{1,6}\s+|\*\*)?next(?:\s*\([^)]*\))?:\*{0,2}\s*$`)
 	mdForYou   = regexp.MustCompile(`(?i)^\s*(?:#{1,6}\s+|\*\*)?for you:\*{0,2}\s*$`)
-	mdNextItem = regexp.MustCompile(`^\s*[A-Da-d][.)]\s+\S`)
+	mdNextItem = regexp.MustCompile(`^\s*([A-Da-d])[.)]\s+(\S.*)$`)
 )
 
 // hasNextSteps reports whether text contains lettered items under a Next
 // heading outside fenced code blocks.
 func hasNextSteps(text string) bool {
+	return len(parseNextSteps(text)) > 0
+}
+
+// parseNextSteps returns the lettered items (A–D, keyed by uppercase letter)
+// under the last Next heading in text, outside fenced code blocks.
+func parseNextSteps(text string) map[byte]string {
 	fence := ""
 	inNext := false
+	var steps map[byte]string
 	for _, raw := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(raw)
 		if fence != "" {
@@ -56,13 +63,17 @@ func hasNextSteps(text string) bool {
 		switch {
 		case mdNextHead.MatchString(raw):
 			inNext = true
+			steps = map[byte]string{}
 		case mdForYou.MatchString(raw) || mdHeading.MatchString(raw):
 			inNext = false
-		case inNext && mdNextItem.MatchString(raw):
-			return true
+		case inNext:
+			if m := mdNextItem.FindStringSubmatch(raw); m != nil {
+				letter := strings.ToUpper(m[1])[0]
+				steps[letter] = strings.TrimSpace(m[2])
+			}
 		}
 	}
-	return false
+	return steps
 }
 
 // opensFence returns the fence prefix (at least three ` or ~) when trimmed

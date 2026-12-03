@@ -1258,7 +1258,8 @@ func (m *model) printAnswer(d turnDone, model engine.CompanionModel) {
 		return
 	}
 	if d.kind != kindDraft && d.kind != kindCompact && d.kind != kindReload {
-		m.hasNext = hasNextSteps(d.text)
+		m.nextSteps = parseNextSteps(d.text)
+		m.hasNext = len(m.nextSteps) > 0
 		m.refreshPlaceholder()
 	}
 	// A blank row between the turn's tool lines, or the engineer's words,

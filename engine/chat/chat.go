@@ -137,8 +137,10 @@ type model struct {
 	browser, pending *browser
 	resuming         bool
 	// hasNext says the latest answer ended with lettered Next steps, which
-	// the empty input's placeholder cues.
-	hasNext bool
+	// the empty input's placeholder cues; nextSteps holds those items by
+	// letter so choosing a "Draft..." item runs /draft.
+	hasNext   bool
+	nextSteps map[byte]string
 	// judged are the verdicts kept since the browser opened, which its
 	// closing sums up.
 	judged []engine.SpanVerdict
@@ -503,11 +505,26 @@ func (m *model) message(line string) bool {
 		m.print(errorLine("a turn is running: wait for its answer, or ctrl+c to cancel it"))
 		return false
 	}
+	m.takeBrought()
+	if len(m.marks) == 0 && len(m.brought) == 0 {
+		if letter, ok := nextStepLetter(line); ok {
+			if item, ok := m.nextSteps[letter]; ok {
+				if spec, ok := draftSpecForNextStep(item, m.s.Intentions()); ok {
+					m.print("", youLine(line))
+					s := m.s
+					m.startTurn(kindDraft, "calling the model for the draft", func(ctx context.Context, on func(engine.TalkEvent), _ func(tea.Msg)) turnDone {
+						it, reply, err := s.Draft(ctx, spec, on)
+						return turnDone{item: it, reply: reply, text: reply.Text, check: reply.Check, err: err}
+					})
+					return true
+				}
+			}
+		}
+	}
 	if len(m.marks) > 0 {
 		line = "the engineer points at " + strings.Join(m.marks, ", ") + "\n\n" + line
 		m.marks = nil
 	}
-	m.takeBrought()
 	if len(m.brought) > 0 {
 		names := make([]string, 0, len(m.brought))
 		for _, it := range m.brought {
@@ -523,6 +540,111 @@ func (m *model) message(line string) bool {
 		return turnDone{reply: reply, text: reply.Text, check: reply.Check, err: err}
 	})
 	return true
+}
+
+// nextStepLetter returns the uppercase choice letter (A–D) when line is a
+// single Next-step letter (optionally followed by . or )), and false otherwise.
+func nextStepLetter(line string) (byte, bool) {
+	s := strings.TrimSpace(line)
+	s = strings.TrimRight(s, ".)")
+	if len(s) != 1 {
+		return 0, false
+	}
+	ch := strings.ToUpper(s)[0]
+	if ch < 'A' || ch > 'D' {
+		return 0, false
+	}
+	return ch, true
+}
+
+// draftSpecForNextStep maps a suggested Next item beginning with "Draft" to a
+// /draft spec ("<mode> <item>") using the configured intentions.
+func draftSpecForNextStep(item string, intentions []engine.Intention) (string, bool) {
+	trimmed := strings.TrimSpace(item)
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "draft") {
+		return "", false
+	}
+	if len(lower) > len("draft") {
+		c := lower[len("draft")]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			return "", false
+		}
+	}
+	if len(intentions) == 0 {
+		return "", false
+	}
+	return matchDraftIntention(lower, intentions) + " " + trimmed, true
+}
+
+func matchDraftIntention(lower string, intentions []engine.Intention) string {
+	// 1. Direct match on configured label or ID.
+	for _, in := range intentions {
+		if l := strings.ToLower(strings.TrimSpace(in.Label)); l != "" && strings.Contains(lower, l) {
+			return in.ID
+		}
+	}
+	for _, in := range intentions {
+		if id := strings.ToLower(strings.TrimSpace(in.ID)); id != "" && hasWord(lower, id) {
+			return in.ID
+		}
+	}
+	// 2. Common phrasings: KCS, internal/handoff, customer/update.
+	if hasWord(lower, "kcs") || strings.Contains(lower, "knowledge") {
+		for _, in := range intentions {
+			if strings.Contains(strings.ToLower(in.ID+" "+in.Label), "kcs") {
+				return in.ID
+			}
+		}
+	}
+	if hasWord(lower, "internal") || hasWord(lower, "handoff") || strings.Contains(lower, "working note") {
+		for _, in := range intentions {
+			if in.Audience == "internal" && !strings.Contains(strings.ToLower(in.ID+" "+in.Label), "kcs") {
+				return in.ID
+			}
+		}
+		for _, in := range intentions {
+			if in.Audience == "internal" {
+				return in.ID
+			}
+		}
+	}
+	if hasWord(lower, "customer") || hasWord(lower, "update") {
+		for _, in := range intentions {
+			if in.Audience == "customer" {
+				return in.ID
+			}
+		}
+	}
+	// 3. Fallback: prefer a customer-audience intention, else the first configured.
+	for _, in := range intentions {
+		if in.Audience == "customer" {
+			return in.ID
+		}
+	}
+	return intentions[0].ID
+}
+
+func hasWord(s, word string) bool {
+	for i := 0; i <= len(s)-len(word); {
+		at := strings.Index(s[i:], word)
+		if at < 0 {
+			return false
+		}
+		start := i + at
+		end := start + len(word)
+		leftOK := start == 0 || !isWordChar(s[start-1])
+		rightOK := end == len(s) || !isWordChar(s[end])
+		if leftOK && rightOK {
+			return true
+		}
+		i = start + 1
+	}
+	return false
+}
+
+func isWordChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
 }
 
 // youLine is the engineer's message as printed.

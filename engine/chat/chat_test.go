@@ -590,6 +590,34 @@ func TestDraftKeptAndCopied(t *testing.T) {
 	}
 }
 
+// TestNextStepDraftBehavesLikeDraft: entering a letter whose latest Next
+// item begins with "Draft" dispatches through /draft (stripping [eN] tags,
+// keeping the draft item and printing the draft footer), while a non-draft
+// letter stays a normal conversation turn.
+func TestNextStepDraftBehavesLikeDraft(t *testing.T) {
+	h := start(t, session(t, "case.json"), Options{NoOpen: true})
+	h.update(turnDone{
+		kind: kindAnswer,
+		text: "Checked e1.\n\nNext (enter a letter, or ask a question):\nA. Check pod logs\nB. Draft a customer update asking for the journal",
+	})
+	h.settle()
+	mark := len(h.printed)
+	h.say("b")
+	draft := "Hello, the OVN controller on worker-1 cannot sync; we are reading its logs."
+	out := h.since(mark)
+	if !strings.Contains(out, draft) || !strings.Contains(flat(out), "/copy a2 copies it · /review a2 for a second opinion") {
+		t.Errorf("choosing Draft Next step printed:\n%s", out)
+	}
+	if len(h.m.answers) < 2 || h.m.answers[1].draft != "customer-update" {
+		t.Errorf("answers = %+v, want a2 marked draft customer-update", h.m.answers)
+	}
+	h.say("/copy")
+	want := []tea.Msg{tea.SetClipboard(draft)()}
+	if diff := cmp.Diff(want, h.teaMsgs); diff != "" {
+		t.Errorf("/copy after Draft Next step (-want +got):\n%s", diff)
+	}
+}
+
 // TestMarksPointTheNextMessage: lines marked in the browser begin the
 // engineer's next message, shown in the status line until it is sent; the
 // browser takes the screen while open and gives it back, and the model

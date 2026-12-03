@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/lowmagic/compa-engine/engine"
 )
 
 // Markdown is shown without its markers, the text otherwise as it was; what is
@@ -220,5 +222,52 @@ func TestHasNextSteps(t *testing.T) {
 	}
 	if hasNextSteps("```\nNext:\nA. inside code fence\n```") {
 		t.Error("falsely detected Next steps inside a fenced code block")
+	}
+}
+
+func TestParseNextStepsAndDraftDispatch(t *testing.T) {
+	steps := parseNextSteps("Summary.\n\nNext (enter a letter, or ask a question):\nA. Read e2\nB. Draft a customer update asking for logs\nC. Draft an internal note for handoff\nD. Draft a KCS article on the timeout\n\nFor you:\n- Run oc get pods")
+	if len(steps) != 4 || steps['A'] != "Read e2" || steps['B'] != "Draft a customer update asking for logs" {
+		t.Fatalf("parseNextSteps = %#v", steps)
+	}
+
+	intentions := []engine.Intention{
+		{ID: "internal", Label: "Internal note", Audience: "internal"},
+		{ID: "update", Label: "Customer update", Audience: "customer"},
+		{ID: "kcs", Label: "KCS draft", Audience: "internal"},
+	}
+	for _, tc := range []struct {
+		item     string
+		wantSpec string
+		wantOK   bool
+	}{
+		{"Read e2", "", false},
+		{"Drafting notes", "", false},
+		{"Draft a customer update asking for logs", "update Draft a customer update asking for logs", true},
+		{"Draft an internal note for handoff", "internal Draft an internal note for handoff", true},
+		{"Draft a KCS article on the timeout", "kcs Draft a KCS article on the timeout", true},
+		{"Draft a response asking for the journal", "update Draft a response asking for the journal", true},
+	} {
+		got, ok := draftSpecForNextStep(tc.item, intentions)
+		if ok != tc.wantOK || got != tc.wantSpec {
+			t.Errorf("draftSpecForNextStep(%q) = (%q, %v), want (%q, %v)", tc.item, got, ok, tc.wantSpec, tc.wantOK)
+		}
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want byte
+		ok   bool
+	}{
+		{"b", 'B', true},
+		{"B.", 'B', true},
+		{" c) ", 'C', true},
+		{"a and b", 0, false},
+		{"E", 0, false},
+	} {
+		got, ok := nextStepLetter(tc.in)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("nextStepLetter(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+		}
 	}
 }
