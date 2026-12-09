@@ -1,0 +1,4 @@
+# want: /storage/homeMaxSessions
+apiVersion: compa.lowmag.cc/config/v1alpha1
+kind: Config
+storage: {homeMaxSessions: 0}

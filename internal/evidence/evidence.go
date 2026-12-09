@@ -32,6 +32,9 @@ const (
 	// each collected by a deployment's reference adapter.
 	TypeReferenceSearch   = "reference_search"
 	TypeReferenceDocument = "reference_document"
+	// TypeConvertedDocument is an attachment converted to Markdown by a
+	// deployment's DocumentConverter.
+	TypeConvertedDocument = "converted_document"
 )
 
 var ErrNotFound = errors.New("evidence: not found")
@@ -85,9 +88,9 @@ func (it Item) Input() Input {
 	if c := it.Collection; c != nil && c.Stopped != nil {
 		note = append(note, c.Stopped.Summary())
 	}
-	// A lookup's note says what it asked and how it ended, so a model
-	// never reads a failed search as one that found nothing.
-	if (it.Ref.Type == TypeReferenceSearch || it.Ref.Type == TypeReferenceDocument) && it.Note != "" {
+	// A lookup's or converted document's note says what it asked, where it
+	// came from and how it ended, including any auxiliary safety notice.
+	if (it.Ref.Type == TypeReferenceSearch || it.Ref.Type == TypeReferenceDocument || it.Ref.Type == TypeConvertedDocument) && it.Note != "" {
 		note = append(note, it.Note)
 	}
 	size := it.Size

@@ -81,13 +81,14 @@ The mechanism is the platform's default unless the deployment passes its own (`e
 
 ## Evidence tools
 
-Every conversation, and every consult, offers three tools the engine runs over the case's stored evidence, so a model can read what it was shown only by excerpt, the part of a large item it needs, a comment whole, or the lines two logs share. They are declared as `evidence_list`, `evidence_read` and `evidence_grep`, and name items by their short names, `e12`, where the table below says ID:
+Every conversation, and every consult, offers four tools the engine runs over the case's stored evidence, so a model can read what it was shown only by excerpt, the part of a large item it needs, a comment whole, the lines two logs share, or ranked passages matching free-text keywords across stored items. They are declared as `evidence_list`, `evidence_read`, `evidence_grep` and `evidence_search`, and name items by their short names, `e12`, where the table below says ID:
 
 | Tool | Parameters | Returns |
 |---|---|---|
 | `evidence.list` | `type`, `contains`, both optional | The stored items, newest first, at most 100: ID, type, bytes and lines, source and location. `type` keeps one evidence type; `contains` items whose source or location contains the text |
 | `evidence.read` | `id`; `from` (1 by default); `lines` (200 by default, at most 400) | That item's lines from `from`, numbered, each cut at 2,000 bytes, the whole cut at 64 KiB with where to read on |
 | `evidence.grep` | `pattern` (RE2, at most 200 characters); `ids`, up to 10 IDs separated by spaces; `context` (0–5, 0 by default); `max` (1–200, 50 by default) | Each item's matching lines, numbered, with the context asked for, a gap marked `--`; at most `max` matches and 64 KiB in all, and the first 64 MiB of each item |
+| `evidence.search` | `query` (free-text keywords, at most 300 characters); `type` (optional); `max` (1–20, 8 by default) | Top 25-line passages ranked across stored primary evidence by an on-demand SQLite `TEMP` FTS5 BM25 index (and reordered by `Options.Reranker` when configured and permitted), numbered under their stored line numbers, up to 64 KiB in all |
 
 They reach any of the case's evidence except what the engineer has left out of what models read (`comment_exclusions`): such an item is refused by name, missing from the list, and skipped by grep. Test IDs beginning `evidence.` stay reserved for the engine, and no package may use them (`docs/EXPERT_API.md`).
 

@@ -112,9 +112,9 @@ func TestLargeCase(t *testing.T) {
 		s.Close()
 	}
 	began := time.Now()
-	removed, err := store.Sweep(home, 14*24*time.Hour, time.Now())
-	if err != nil || len(removed) != 50 {
+	removed, err := store.Sweep(home, 7*24*time.Hour, 15, time.Now())
+	if err != nil || len(removed) != 86 {
 		t.Fatalf("sweep removed %d: %v", len(removed), err)
 	}
-	t.Logf("sweep of 100 home stores, 50 expired: %s", time.Since(began).Round(time.Millisecond))
+	t.Logf("sweep of 101 home stores (50 expired, cap 15): %s", time.Since(began).Round(time.Millisecond))
 }

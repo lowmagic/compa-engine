@@ -136,9 +136,10 @@ type chunk struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Delta struct {
-			Content   string     `json:"content"`
-			Reasoning string     `json:"reasoning"`
-			ToolCalls []toolCall `json:"tool_calls"`
+			Content          string     `json:"content"`
+			Reasoning        string     `json:"reasoning"`
+			ReasoningContent string     `json:"reasoning_content"`
+			ToolCalls        []toolCall `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -193,9 +194,20 @@ func (p *Provider) Call(ctx context.Context, r model.Request, stream func(model.
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 2048)) // the error's text is what the engineer is shown; a failed read leaves the status alone
-		return nil, fmt.Errorf("openai: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		return nil, &StatusError{StatusCode: resp.StatusCode, Status: resp.Status, Message: strings.TrimSpace(string(msg))}
 	}
 	return read(resp.Body, stream)
+}
+
+// StatusError is an HTTP status other than 200 OK from the endpoint.
+type StatusError struct {
+	StatusCode int
+	Status     string
+	Message    string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("openai: %s: %s", e.Status, e.Message)
 }
 
 // read accumulates the event stream: text and reasoning as they arrive,
@@ -247,10 +259,16 @@ func read(body io.Reader, stream func(model.Delta)) (*model.Response, error) {
 					stream(model.Delta{Text: d.Content})
 				}
 			}
-			if d.Reasoning != "" {
-				thinking.WriteString(d.Reasoning)
+			r := d.Reasoning
+			if r == "" {
+				r = d.ReasoningContent
+			} else if d.ReasoningContent != "" && d.ReasoningContent != d.Reasoning {
+				r += d.ReasoningContent
+			}
+			if r != "" {
+				thinking.WriteString(r)
 				if stream != nil {
-					stream(model.Delta{Thinking: d.Reasoning})
+					stream(model.Delta{Thinking: r})
 				}
 			}
 			for _, tc := range d.ToolCalls {

@@ -952,10 +952,12 @@ func TestLiveCheckReplay(t *testing.T) {
 	}
 	editors := []benchCandidate{
 		{vertexgemini.ID, "gemini-3.5-flash-lite", "low"},
+		{vertexgemini.ID, "gemini-3.7-flash", "low"},
 		{vertexgemini.ID, "gemini-3.8-flash", "low"},
 	}
 	reviewers := []benchCandidate{
 		{vertexanthropic.ID, "claude-sonnet-4-6", ""},
+		{vertexgemini.ID, "gemini-3.7-flash", "low"},
 		{vertexgemini.ID, "gemini-3.8-flash", "low"},
 		{vertexanthropic.ID, "claude-haiku-4-5", ""},
 	}

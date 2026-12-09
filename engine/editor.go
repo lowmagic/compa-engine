@@ -18,7 +18,6 @@ import (
 	"github.com/lowmagic/compa-engine/internal/companion"
 	"github.com/lowmagic/compa-engine/internal/config"
 	"github.com/lowmagic/compa-engine/internal/model"
-	"github.com/lowmagic/compa-engine/internal/redact"
 	apischema "github.com/lowmagic/compa-engine/internal/schema"
 )
 
@@ -107,6 +106,9 @@ type AnswerCheck struct {
 	// FollowUp are why the editor's follow-up on the statements its first
 	// findings left unaccounted, or its correction, was not taken.
 	FollowUp []string
+	// Safety are non-blocking flags raised by Options.Safety (for example,
+	// on a customer-facing draft).
+	Safety []SafetyFinding
 }
 
 // Words are what an answer's footer says of its check, in order.
@@ -130,6 +132,9 @@ func (a AnswerCheck) Words() []string {
 	}
 	if n := len(a.Added); n > 0 {
 		out = append(out, text.Plural(n, "citation")+" added by the revision")
+	}
+	if n := len(a.Safety); n > 0 {
+		out = append(out, text.Plural(n, "safety flag"))
 	}
 	return out
 }
@@ -173,6 +178,9 @@ func (a AnswerCheck) Notes() []CheckNote {
 	}
 	for _, why := range a.FollowUp {
 		out = append(out, CheckNote{Kind: NoteWarning, Text: "the editor's follow-up on the statements left unaccounted was not taken: " + flat(why)})
+	}
+	for _, sf := range a.Safety {
+		out = append(out, CheckNote{Kind: NoteFlag, Text: "safety (" + flat(sf.Category) + ")", Why: flat(sf.Summary)})
 	}
 	return out
 }
@@ -615,28 +623,18 @@ func (s *Session) runEditor(ctx context.Context, pc config.ProfileChoice, answer
 func (s *Session) runCheck(ctx context.Context, t checkTask, pc config.ProfileChoice, req CheckRequest, run *checkRun, on func(TalkEvent)) error {
 	e, c := s.e, s.c
 	run.statements = len(req.Context.Statements)
-	p, err := e.modelProvider(pc.Provider)
-	if err != nil {
-		return err
-	}
-	d := p.Describe()
 	tool := &checkTool{vc: req.Context}
 	l := &companion.Loop{
 		Store:    companion.Store{DB: c.st.DB()},
-		Provider: p,
-		Model:    pc.Model,
-		Effort:   pc.Effort,
 		System:   t.system,
 		Tools:    []companion.Tool{tool},
-		Gate:     e.companionGate(c, d.EgressClass),
-		Policy:   redact.For(d.EgressClass),
-		Record: func(inv companion.Invocation) error {
-			return recordCall(c, t.task, pc, d, inv)
-		},
 		Budget:   checkBudget,
 		MaxCalls: checkBudget,
 		Now:      c.now,
 		NewID:    c.newID,
+	}
+	if err := e.attachLoopModel(l, c, t.task, pc); err != nil {
+		return err
 	}
 	// The chat is told of the check's calls, for the usage, and of its
 	// warnings; its text and its tool are its own.

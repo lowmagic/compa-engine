@@ -193,7 +193,11 @@ func identityToolsLine(tools []identityTool) string {
 // attachment its source reports unchanged when the identity tools are
 // unchanged too, applies the rules of currency, and records the result.
 func (e *Engine) readInventory(ctx context.Context, c *openCase, atts []Attachment) (Inventory, error) {
-	if c.root == "" {
+	return e.readInventoryAt(ctx, c, c.root, atts)
+}
+
+func (e *Engine) readInventoryAt(ctx context.Context, c *openCase, root string, atts []Attachment) (Inventory, error) {
+	if root == "" {
 		return Inventory{}, nil
 	}
 	tools := e.identityTools()
@@ -220,7 +224,7 @@ func (e *Engine) readInventory(ctx context.Context, c *openCase, atts []Attachme
 		ia := InventoryAttachment{Attachment: a}
 		switch {
 		case a.Dir == "" || len(tools) == 0:
-		case !realDir(c.root, a.Dir):
+		case !realDir(root, a.Dir):
 			ia.Note = "not looked in: the directory is reached through a link"
 		default:
 			outs, ok := reused(c, prev, a)
@@ -228,7 +232,7 @@ func (e *Engine) readInventory(ctx context.Context, c *openCase, atts []Attachme
 				ia.Kinds = prev[a.Name].kinds
 			} else {
 				var err error
-				if ia.Kinds, outs, err = e.identify(ctx, c, a, tools, decl); err != nil {
+				if ia.Kinds, outs, err = e.identifyAt(ctx, c, root, a, tools, decl); err != nil {
 					return Inventory{}, err
 				}
 			}
@@ -255,11 +259,11 @@ type identityOutput struct {
 	truncated bool
 }
 
-// identify looks for the kinds' marks beneath one attachment's directory,
+// identifyAt looks for the kinds' marks beneath one attachment's directory,
 // a bounded walk, and runs each marked kind's identity tool with the
 // directory, storing each record as evidence as run_tool does.
-func (e *Engine) identify(ctx context.Context, c *openCase, a Attachment, tools []identityTool, decl []expert.Capture) ([]string, []identityOutput, error) {
-	have := captureKinds(filepath.Join(c.root, filepath.FromSlash(a.Dir)), decl)
+func (e *Engine) identifyAt(ctx context.Context, c *openCase, root string, a Attachment, tools []identityTool, decl []expert.Capture) ([]string, []identityOutput, error) {
+	have := captureKinds(filepath.Join(root, filepath.FromSlash(a.Dir)), decl)
 	var kinds []string
 	var outs []identityOutput
 	for _, t := range tools {
@@ -269,7 +273,7 @@ func (e *Engine) identify(ctx context.Context, c *openCase, a Attachment, tools 
 		if len(kinds) == 0 || kinds[len(kinds)-1] != t.kind {
 			kinds = append(kinds, t.kind)
 		}
-		rec := e.runner().RunTest(ctx, c.root, t.pkg, t.test.ID, map[string]any{expert.IdentityParam: a.Dir})
+		rec := e.runner().RunTest(ctx, root, t.pkg, t.test.ID, map[string]any{expert.IdentityParam: a.Dir})
 		// A run the context ended is not the attachment's identity.
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err

@@ -39,6 +39,8 @@ func TestEstimate(t *testing.T) {
 		// 3,395 × 0.75 + 458 × 3.75 + 983 × 3.75, per million.
 		{"gemini introductory", id{"vertex-gemini", "gemini-3.8-flash"}, gemini(3395, 0, 458, 983), oct, 0.00795},
 		{"gemini standard from 2027", id{"vertex-gemini", "gemini-3.8-flash"}, gemini(3395, 0, 458, 983), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), 0.0159},
+		{"gemini 3.7 flash introductory", id{"vertex-gemini", "gemini-3.7-flash"}, gemini(3395, 0, 458, 100), oct, 0.00463875},
+		{"gemini 3.7 flash standard from 2027", id{"vertex-gemini", "gemini-3.7-flash"}, gemini(3395, 0, 458, 100), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), 0.0092775},
 		// 5,000 × 0.30 + 4,000 × 0.03 + 200 × 2.50 + 300 × 2.50, per million.
 		{"gemini flash-lite", id{"vertex-gemini", "gemini-3.5-flash-lite"}, gemini(5000, 4000, 200, 300), oct, 0.00287},
 		{"gemini cached input", id{"vertex-gemini", "gemini-2.5-flash"}, gemini(1000, 9000, 100, 0), oct, 0.00082},
@@ -101,7 +103,7 @@ func TestNoEstimate(t *testing.T) {
 // has none.
 func TestCacheStorage(t *testing.T) {
 	at := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
-	for modelID, want := range map[string]float64{"gemini-3.8-flash": 1.00, "gemini-3.5-flash-lite": 1.00, "gemini-3.1-pro": 4.50} {
+	for modelID, want := range map[string]float64{"gemini-3.8-flash": 1.00, "gemini-3.7-flash": 1.00, "gemini-3.5-flash-lite": 1.00, "gemini-3.1-pro": 4.50} {
 		if got, ok := pricing.Vertex().CacheStorage("vertex-gemini", modelID, at); !ok || got != want {
 			t.Errorf("%s: %v %v, want %v", modelID, got, ok, want)
 		}

@@ -181,7 +181,8 @@ Declared once, statically, in this order, and offered on every call.
 | `command` | An argv command under the allowlist and its argument rules, its output optionally read by primitive stages in turn (`then`), `aggregate` among them | the sandbox |
 | `run_tool` | Any installed catalog tool or expert test, by ID, with its parameters | the runner |
 | `describe_tool` | A catalog tool's or test's full description and parameter schema | the engine |
-| `evidence_list`, `evidence_read`, `evidence_grep` | The stored evidence by short name (`docs/COLLECTION.md` §Evidence tools); `evidence_read` also reads a comment whole | the engine |
+| `evidence_list`, `evidence_read`, `evidence_grep`, `evidence_search` | The stored evidence by short name (`docs/COLLECTION.md` §Evidence tools); `evidence_read` also reads a comment whole, and `evidence_search` ranks keyword passages across stored items | the engine |
+| `convert_document` | Converts a rich attachment file under the artifact root (such as a PDF, DOCX or PPTX) into `converted_document` Markdown evidence when the deployment passes `Options.Documents`; omitted otherwise | the converter |
 | `load_expert` | One expert's guidance, its tools (each on one line with its parameters, required ones marked, and summary), and its declared references (path and summary), appended as the result, the expert pinned | the engine |
 | `read_reference` | One declared reference file of an expert loaded in this conversation, by expert ID and path, returned as domain guidance (not evidence) | the engine |
 | `consult` | One expert, one question, as a sub-conversation (§The conversation) | the loop |

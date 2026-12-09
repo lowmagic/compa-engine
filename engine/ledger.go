@@ -16,7 +16,6 @@ import (
 	"github.com/lowmagic/compa-engine/internal/companion"
 	"github.com/lowmagic/compa-engine/internal/ledger"
 	"github.com/lowmagic/compa-engine/internal/model"
-	"github.com/lowmagic/compa-engine/internal/redact"
 	"github.com/lowmagic/compa-engine/internal/store"
 )
 
@@ -424,11 +423,6 @@ func (s *Session) ledgerRun(ctx context.Context, batch []CaseComment, on func(Ta
 	if !pc.Defined {
 		return LedgerRun{}, fmt.Errorf("no model is configured for the case ledger (reasoning.profiles.%s)", pc.Class)
 	}
-	p, err := e.modelProvider(pc.Provider)
-	if err != nil {
-		return LedgerRun{}, err
-	}
-	d := p.Describe()
 	items, err := ledgerItems(c)
 	if err != nil {
 		return LedgerRun{}, err
@@ -445,20 +439,15 @@ func (s *Session) ledgerRun(ctx context.Context, batch []CaseComment, on func(Ta
 	}
 	tool := &ledgerTool{vc: vc}
 	l := &companion.Loop{
-		Store:    companion.Store{DB: c.st.DB()},
-		Provider: p,
-		Model:    pc.Model,
-		Effort:   pc.Effort,
-		System:   ledger.Prompt(),
-		Tools:    []companion.Tool{tool},
-		Gate:     e.companionGate(c, d.EgressClass),
-		Policy:   redact.For(d.EgressClass),
-		Record: func(inv companion.Invocation) error {
-			return recordCall(c, LedgerTask, pc, d, inv)
-		},
+		Store:  companion.Store{DB: c.st.DB()},
+		System: ledger.Prompt(),
+		Tools:  []companion.Tool{tool},
 		Budget: ledgerBudget,
 		Now:    c.now,
 		NewID:  c.newID,
+	}
+	if err := e.attachLoopModel(l, c, LedgerTask, pc); err != nil {
+		return LedgerRun{}, err
 	}
 	reply, err := l.Task(ctx, ledgerConversation, req, on, shows...)
 	if err != nil {

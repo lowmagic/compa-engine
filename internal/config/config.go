@@ -131,14 +131,22 @@ const (
 type Storage struct {
 	// Location selects where case stores live: home (default) or case.
 	Location string `json:"location,omitempty"`
-	// HomeRetentionDays is how long a case stored under the engineer's
-	// home directory is kept unused.
+	// HomeRetentionDays is how long a case or chat session stored under the
+	// engineer's home directory is kept unused.
 	HomeRetentionDays int `json:"homeRetentionDays,omitempty"`
+	// HomeMaxSessions is the maximum number of case and chat sessions kept
+	// under the engineer's home directory.
+	HomeMaxSessions int `json:"homeMaxSessions,omitempty"`
 }
 
-// DefaultHomeRetention is how long an unused case under the engineer's
-// home directory is kept (docs/SPEC.md §2).
-const DefaultHomeRetention = 14 * 24 * time.Hour
+const (
+	// DefaultHomeRetention is how long an unused case or chat session under
+	// the engineer's home directory is kept (docs/SPEC.md §2).
+	DefaultHomeRetention = 7 * 24 * time.Hour
+	// DefaultHomeMaxSessions is the maximum number of case and chat
+	// sessions kept under the engineer's home directory (docs/SPEC.md §2).
+	DefaultHomeMaxSessions = 15
+)
 
 // StoreLocation returns the configured store location, defaulting to home.
 func (c *Config) StoreLocation() string {
@@ -148,11 +156,22 @@ func (c *Config) StoreLocation() string {
 	return StoreLocationHome
 }
 
+// HomeRetention returns how long an unused session under the engineer's
+// home directory is kept before being swept.
 func (c *Config) HomeRetention() time.Duration {
 	if d := c.Storage.HomeRetentionDays; d > 0 {
 		return time.Duration(d) * 24 * time.Hour
 	}
 	return DefaultHomeRetention
+}
+
+// HomeMaxSessions returns the maximum number of sessions kept under the
+// engineer's home directory before the oldest unused ones are swept.
+func (c *Config) HomeMaxSessions() int {
+	if n := c.Storage.HomeMaxSessions; n > 0 {
+		return n
+	}
+	return DefaultHomeMaxSessions
 }
 
 type Reasoning struct {
@@ -213,21 +232,31 @@ func (c *Config) OpenAISettings() OpenAI {
 	return o
 }
 
-// Profile is a task class's model, by its name under reasoning.models, and
-// the effort its calls send.
-type Profile struct {
+// ProfileTarget names a model under reasoning.models and the effort its
+// calls send.
+type ProfileTarget struct {
 	Model  string `json:"model"`
 	Effort string `json:"effort,omitempty"`
 }
 
-// Model is a model the profiles use: its provider, its ID there and the
-// efforts it takes. The efforts are checked live: a model refuses one it
-// does not take, as gemini-3.8-flash refuses minimal. A model that lists
-// none is sent none.
+// Profile is a task class's model, by its name under reasoning.models,
+// the effort its calls send, and an optional fallback target when the
+// primary provider is unavailable.
+type Profile struct {
+	Model    string         `json:"model"`
+	Effort   string         `json:"effort,omitempty"`
+	Fallback *ProfileTarget `json:"fallback,omitempty"`
+}
+
+// Model is a model the profiles use: its provider, its ID there, the
+// efforts it takes, and an optional context-window cap in tokens. The
+// efforts are checked live: a model refuses one it does not take, as
+// gemini-3.8-flash refuses minimal. A model that lists none is sent none.
 type Model struct {
-	Provider string   `json:"provider"`
-	Model    string   `json:"model"`
-	Efforts  []string `json:"efforts,omitempty"`
+	Provider      string   `json:"provider"`
+	Model         string   `json:"model"`
+	Efforts       []string `json:"efforts,omitempty"`
+	ContextTokens int64    `json:"contextTokens,omitempty"`
 }
 
 // Load reads, validates and checks a configuration file.
@@ -275,15 +304,26 @@ func Parse(data []byte, dir string) (*Config, error) {
 	}
 	// A model that takes efforts is always sent one: its own default is
 	// not tuned to this work.
-	for name, p := range c.Reasoning.Profiles {
-		m, ok := c.Reasoning.Models[p.Model]
+	checkTarget := func(where, modelName, effort string) error {
+		m, ok := c.Reasoning.Models[modelName]
 		switch {
 		case !ok:
-			return nil, fmt.Errorf("reasoning.profiles.%s: model %q is not defined (reasoning.models)", name, p.Model)
-		case len(m.Efforts) == 0 && p.Effort != "":
-			return nil, fmt.Errorf("reasoning.profiles.%s: effort %q: model %s takes no effort", name, p.Effort, p.Model)
-		case len(m.Efforts) > 0 && !slices.Contains(m.Efforts, p.Effort):
-			return nil, fmt.Errorf("reasoning.profiles.%s: effort %q: model %s takes %s", name, p.Effort, p.Model, strings.Join(m.Efforts, ", "))
+			return fmt.Errorf("%s: model %q is not defined (reasoning.models)", where, modelName)
+		case len(m.Efforts) == 0 && effort != "":
+			return fmt.Errorf("%s: effort %q: model %s takes no effort", where, effort, modelName)
+		case len(m.Efforts) > 0 && !slices.Contains(m.Efforts, effort):
+			return fmt.Errorf("%s: effort %q: model %s takes %s", where, effort, modelName, strings.Join(m.Efforts, ", "))
+		}
+		return nil
+	}
+	for name, p := range c.Reasoning.Profiles {
+		if err := checkTarget("reasoning.profiles."+name, p.Model, p.Effort); err != nil {
+			return nil, err
+		}
+		if p.Fallback != nil {
+			if err := checkTarget("reasoning.profiles."+name+".fallback", p.Fallback.Model, p.Fallback.Effort); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return c, nil
@@ -398,13 +438,20 @@ var DefaultProfileClass = map[string]string{
 // ProfileChoice is a resolved model profile and where the choice came from.
 type ProfileChoice struct {
 	Class  string
-	Source string // configuration, engineer (WithModel) or default where none is configured
+	Source string // configuration, fallback, engineer (WithModel) or default where none is configured
 	// ModelName is the model's name under reasoning.models; Provider and
 	// Model are its provider and its ID there.
 	ModelName, Provider, Model string
 	// Effort is what the profile's calls send, or nothing for a model
 	// that takes none.
 	Effort string
+	// ContextTokens is the model's configured context window in tokens, 0
+	// where unset.
+	ContextTokens int64
+	// Fallback is the backup profile choice when the primary provider is
+	// unavailable, nil where none is configured or the engineer selected
+	// a model explicitly.
+	Fallback *ProfileChoice
 	// Defined is false when no profile mapping names a model for Class.
 	Defined bool
 }
@@ -418,7 +465,20 @@ func (c *Config) Profile(task string) ProfileChoice {
 		return pc
 	}
 	m := c.Reasoning.Models[p.Model]
-	pc.Source, pc.ModelName, pc.Provider, pc.Model, pc.Effort, pc.Defined = "configuration", p.Model, m.Provider, m.Model, p.Effort, true
+	pc.Source, pc.ModelName, pc.Provider, pc.Model, pc.Effort, pc.ContextTokens, pc.Defined = "configuration", p.Model, m.Provider, m.Model, p.Effort, m.ContextTokens, true
+	if p.Fallback != nil {
+		fm := c.Reasoning.Models[p.Fallback.Model]
+		pc.Fallback = &ProfileChoice{
+			Class:         pc.Class,
+			Source:        "fallback",
+			ModelName:     p.Fallback.Model,
+			Provider:      fm.Provider,
+			Model:         fm.Model,
+			Effort:        p.Fallback.Effort,
+			ContextTokens: fm.ContextTokens,
+			Defined:       true,
+		}
+	}
 	return pc
 }
 
@@ -448,7 +508,7 @@ func (c *Config) WithModel(pc ProfileChoice, model, effort string) (ProfileChoic
 	case !slices.Contains(m.Efforts, effort):
 		return pc, fmt.Errorf("%s takes the efforts %s, not %s", model, strings.Join(m.Efforts, ", "), effort)
 	}
-	pc.Source, pc.ModelName, pc.Provider, pc.Model, pc.Effort, pc.Defined = "engineer", model, m.Provider, m.Model, effort, true
+	pc.Source, pc.ModelName, pc.Provider, pc.Model, pc.Effort, pc.ContextTokens, pc.Fallback, pc.Defined = "engineer", model, m.Provider, m.Model, effort, m.ContextTokens, nil, true
 	return pc, nil
 }
 

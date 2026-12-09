@@ -195,12 +195,28 @@ type Reply struct {
 	Compact  bool
 }
 
+// LoopFallback is a backup model target, with its own gate, redaction
+// policy and invocation recorder, tried once for a call whose primary
+// provider is unavailable before streaming any output (ShouldSwitch), never
+// on a gate or redaction refusal or cancellation.
+type LoopFallback struct {
+	Provider     model.Provider
+	Model        string
+	Effort       string
+	Gate         func(ctx context.Context) (override string, err error)
+	Policy       redact.Policy
+	Record       func(Invocation) error
+	ShouldSwitch func(err error) bool
+	Warning      func(err error) string
+}
+
 // Loop runs a case's conversations.
 type Loop struct {
 	Store    Store
 	Provider model.Provider
 	Model    string
 	Effort   string
+	Fallback *LoopFallback
 	// System is the companion prompt with the expert index: the same bytes
 	// on every call.
 	System string
@@ -865,32 +881,79 @@ func (l *Loop) consult(ctx context.Context, parent string, t *turn, expert, guid
 	return l.run(ctx, id, parent, t, true, on)
 }
 
+// callTarget holds the provider, model, gate, policy and recorder for one
+// attempt of a model call.
+type callTarget struct {
+	provider model.Provider
+	model    string
+	effort   string
+	gate     func(ctx context.Context) (override string, err error)
+	policy   redact.Policy
+	record   func(Invocation) error
+}
+
 // call makes one model call: the gate, then redaction, then the provider,
-// recording the invocation whatever happens. inv says where the call
-// belongs; a call with no conversation, a resent one, records nothing of
-// what a conversation was shown. A nil response means nothing came back.
-func (l *Loop) call(ctx context.Context, inv Invocation, req model.Request, on func(Event)) (*model.Response, Invocation, error) {
+// recording the invocation whatever happens. If the primary provider fails
+// before streaming any output and Fallback.ShouldSwitch reports provider
+// unavailability, the call is attempted once more against Fallback through
+// its own gate, redaction policy and recorder.
+func (l *Loop) call(ctx context.Context, base Invocation, req model.Request, on func(Event)) (*model.Response, Invocation, error) {
 	if l.MaxCalls > 0 && l.made.Add(1) > int64(l.MaxCalls) {
 		return nil, Invocation{}, fmt.Errorf("%w: %d", ErrCallsSpent, l.MaxCalls)
 	}
+	primary := callTarget{
+		provider: l.Provider,
+		model:    req.Model,
+		effort:   req.Effort,
+		gate:     l.Gate,
+		policy:   l.Policy,
+		record:   l.Record,
+	}
+	resp, inv, gatedOrRedacted, err := l.callTarget(ctx, base, req, primary, on)
+	if err != nil && !gatedOrRedacted && resp == nil && inv.First.IsZero() && ctx.Err() == nil &&
+		l.Fallback != nil && l.Fallback.ShouldSwitch != nil && l.Fallback.ShouldSwitch(err) {
+		msg := fmt.Sprintf("primary model %s unavailable (%v); using fallback %s", req.Model, err, l.Fallback.Model)
+		if l.Fallback.Warning != nil {
+			if custom := l.Fallback.Warning(err); custom != "" {
+				msg = custom
+			}
+		}
+		on(Event{Kind: EventWarning, Conversation: base.Conversation, Text: msg})
+		fbReq := req
+		fbReq.Model = l.Fallback.Model
+		fbReq.Effort = l.Fallback.Effort
+		fbTarget := callTarget{
+			provider: l.Fallback.Provider,
+			model:    l.Fallback.Model,
+			effort:   l.Fallback.Effort,
+			gate:     l.Fallback.Gate,
+			policy:   l.Fallback.Policy,
+			record:   l.Fallback.Record,
+		}
+		resp, inv, _, err = l.callTarget(ctx, base, fbReq, fbTarget, on)
+	}
+	return resp, inv, err
+}
+
+func (l *Loop) callTarget(ctx context.Context, inv Invocation, req model.Request, t callTarget, on func(Event)) (*model.Response, Invocation, bool, error) {
 	conv := inv.Conversation
 	inv.ID = l.newID("call")
-	inv.Provider, inv.Model, inv.Effort, inv.Policy = l.Provider.Describe().ID, req.Model, req.Effort, l.Policy.Version
+	inv.Provider, inv.Model, inv.Effort, inv.Policy = t.provider.Describe().ID, t.model, t.effort, t.policy.Version
 	inv.Started = l.now()
 	finish := func(outcome string, err error) {
 		inv.Outcome, inv.Completed = outcome, l.now()
 		if err != nil {
 			inv.Problems = append(inv.Problems, err.Error())
 		}
-		if l.Record != nil {
-			if err := l.Record(inv); err != nil {
+		if t.record != nil {
+			if err := t.record(inv); err != nil {
 				on(Event{Kind: EventWarning, Conversation: conv, Text: "the call's invocation record was not kept: " + err.Error()})
 			}
 		}
 		on(Event{Kind: EventCall, Conversation: conv, Invocation: &inv})
 	}
-	if l.Gate != nil {
-		override, err := l.Gate(ctx)
+	if t.gate != nil {
+		override, err := t.gate(ctx)
 		inv.Override = override
 		if err != nil {
 			outcome := OutcomeTransportError
@@ -901,13 +964,13 @@ func (l *Loop) call(ctx context.Context, inv Invocation, req model.Request, on f
 				outcome = OutcomeEgressRefused
 			}
 			finish(outcome, err)
-			return nil, inv, err
+			return nil, inv, true, err
 		}
 	}
-	sent, err := redactRequest(l.Policy, req)
+	sent, err := redactRequest(t.policy, req)
 	if err != nil {
 		finish(OutcomeEgressRefused, err)
-		return nil, inv, err
+		return nil, inv, true, err
 	}
 	// The request is kept as sent, redacted, for debugging; it marshals
 	// from plain values, so it cannot fail.
@@ -920,7 +983,7 @@ func (l *Loop) call(ctx context.Context, inv Invocation, req model.Request, on f
 			on(Event{Kind: EventWarning, Conversation: conv, Text: "what the call carried of the evidence was not recorded: " + err.Error()})
 		}
 	}
-	resp, err := l.Provider.Call(ctx, sent, func(d model.Delta) {
+	resp, err := t.provider.Call(ctx, sent, func(d model.Delta) {
 		if inv.First.IsZero() {
 			inv.First = l.now()
 		}
@@ -952,7 +1015,7 @@ func (l *Loop) call(ctx context.Context, inv Invocation, req model.Request, on f
 	default:
 		finish(OutcomeTransportError, err)
 	}
-	return resp, inv, err
+	return resp, inv, false, err
 }
 
 // Resend sends req, the request an earlier call, from, sent as it was

@@ -23,6 +23,13 @@ models:
       - from: "2027-01-01"
         rates: {input: 1.50, cacheRead: 0.15, output: 7.50, reasoning: 7.50, cacheStorage: 1.00}
   - provider: vertex-gemini
+    model: gemini-3.7-flash
+    prices:
+      - until: "2027-01-01" # introductory pricing
+        rates: {input: 0.75, cacheRead: 0.075, output: 3.75, reasoning: 3.75, cacheStorage: 1.00}
+      - from: "2027-01-01"
+        rates: {input: 1.50, cacheRead: 0.15, output: 7.50, reasoning: 7.50, cacheStorage: 1.00}
+  - provider: vertex-gemini
     model: gemini-3.5-flash
     prices:
       - rates: {input: 1.50, cacheRead: 0.15, output: 9.00, reasoning: 9.00, cacheStorage: 1.00}

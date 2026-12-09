@@ -3,14 +3,17 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lowmagic/compa-engine/internal/companion"
 	"github.com/lowmagic/compa-engine/internal/model"
 	modelfixture "github.com/lowmagic/compa-engine/internal/model/fixture"
+	"github.com/lowmagic/compa-engine/internal/store"
 )
 
 // chatEngine is an engine whose companion is the fixture provider, with
@@ -142,5 +145,136 @@ func TestChatKeepsItsDirectory(t *testing.T) {
 	}
 	if _, err := root("no-dir", other); err == nil {
 		t.Error("a chat begun with no directory resumed over one")
+	}
+}
+
+// StartSession and StartChat sweep unused home sessions (cases and chats
+// together) past the configured retention or max-sessions cap while keeping
+// the session just opened.
+func TestStartSessionAndChatSweepHome(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	cfg := []byte("apiVersion: compa.lowmag.cc/config/v1alpha1\nkind: Config\nstorage: {homeRetentionDays: 7, homeMaxSessions: 3}\n")
+	e, err := New(Options{Cases: StubCases("../testdata/cases"), Artifacts: LocalDir(t.TempDir()), Home: home, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	seedCase := func(id string, age time.Duration) string {
+		t.Helper()
+		dir, _, err := store.Location("", home, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		used := now.Add(-age)
+		s, err := store.Open(dir, id, store.Options{Now: func() time.Time { return used }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	seedChat := func(id string, age time.Duration) string {
+		t.Helper()
+		dir, err := store.ChatLocation(home, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		used := now.Add(-age)
+		s, err := store.Open(dir, id, store.Options{Now: func() time.Time { return used }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	expiredCase := seedCase("90000001", 8*24*time.Hour)
+	expiredChat := seedChat("chat-old", 9*24*time.Hour)
+	olderCase := seedCase("90000002", 4*24*time.Hour)
+	olderChat := seedChat("chat-mid", 3*24*time.Hour)
+	recentCase := seedCase("90000003", 1*24*time.Hour)
+	recentChat := seedChat("chat-recent", 2*24*time.Hour)
+
+	// Opening case 00000001 leaves 3 sessions total: 00000001 (open), recentCase, recentChat.
+	sess, err := e.StartSession(ctx, "00000001", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeCase := sess.Store().Dir
+	if err := sess.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{expiredCase, expiredChat, olderCase, olderChat} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("StartSession left %s behind: %v", gone, err)
+		}
+	}
+	for _, keep := range []string{activeCase, recentCase, recentChat} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("StartSession removed %s: %v", keep, err)
+		}
+	}
+
+	// Opening a new chat brings total to 4; recentChat (2d) is evicted so 3 remain.
+	chatSess, err := e.StartChat(ctx, "chat-live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeChat := chatSess.Store().Dir
+	if err := chatSess.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(recentChat); !os.IsNotExist(err) {
+		t.Errorf("StartChat left %s behind: %v", recentChat, err)
+	}
+	for _, keep := range []string{activeChat, activeCase, recentCase} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("StartChat removed %s: %v", keep, err)
+		}
+	}
+
+	// Default config caps at 15 sessions across cases and chats and expires after 7 days.
+	defHome := t.TempDir()
+	defEng, err := New(Options{Cases: StubCases("../testdata/cases"), Artifacts: LocalDir(t.TempDir()), Home: defHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 16 {
+		id := fmt.Sprintf("800000%02d", i)
+		dir, _, err := store.Location("", defHome, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		used := now.Add(-time.Duration(i+1) * time.Hour)
+		s, err := store.Open(dir, id, store.Options{Now: func() time.Time { return used }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := defEng.StartChat(ctx, "chat-default-cap", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	caseEntries, err := os.ReadDir(filepath.Join(defHome, store.DirName, "cases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatEntries, err := os.ReadDir(filepath.Join(defHome, ".local", "share", "compa", "chats"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total := len(caseEntries) + len(chatEntries); total != 15 {
+		t.Errorf("default cap kept %d sessions (%d cases, %d chats), want 15", total, len(caseEntries), len(chatEntries))
 	}
 }

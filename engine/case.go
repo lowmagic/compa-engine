@@ -228,7 +228,7 @@ func (e *Engine) readList(ctx context.Context, c *openCase, kase Case) (acquired
 	if err := c.st.SetMeta(ctx, metaAccountNumber, kase.Account.Number); err != nil {
 		return a, err
 	}
-	kept, err := readingOf(c, TypeCaseComment, TypeArtifactCounts, TypeArtifactInventory)
+	kept, err := readingOf(c, TypeCaseComment, TypeArtifactCounts, TypeArtifactInventory, evidence.TypeReferenceDocument)
 	if err != nil {
 		return a, err
 	}
@@ -253,7 +253,11 @@ func (e *Engine) readComments(c *openCase, kase Case, comments []Comment) (acqui
 // the last count did not count as the source reports them now, and records
 // the counts as the case's current ones. Cancelled, it records nothing.
 func (e *Engine) readCounts(ctx context.Context, c *openCase, atts []Attachment) (acquired, error) {
-	if c.root == "" {
+	return e.readCountsAt(ctx, c, c.root, atts)
+}
+
+func (e *Engine) readCountsAt(ctx context.Context, c *openCase, root string, atts []Attachment) (acquired, error) {
+	if root == "" {
 		return acquired{}, nil
 	}
 	prev := map[string]counted{}
@@ -262,8 +266,8 @@ func (e *Engine) readCounts(ctx context.Context, c *openCase, atts []Attachment)
 			prev = countsOf(string(it.Content))
 		}
 	}
-	confined := func(dir string) bool { return realDir(c.root, dir) }
-	it, tot, walked, err := artifactCounts(ctx, os.DirFS(c.root), confined, e.artifacts.Name(), c.id, atts, prev)
+	confined := func(dir string) bool { return realDir(root, dir) }
+	it, tot, walked, err := artifactCounts(ctx, os.DirFS(root), confined, e.artifacts.Name(), c.id, atts, prev)
 	if err != nil {
 		return acquired{}, err
 	}

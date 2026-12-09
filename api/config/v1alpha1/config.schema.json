@@ -64,7 +64,8 @@
       "additionalProperties": false,
       "properties": {
         "location": {"enum": ["home", "case"], "description": "Where each case's store lives: home keeps it under the engineer's home directory (~/.compa/cases/<case>), private and safe for shared case folders (default); case keeps it in the case folder's .compa directory, falling back to home where there is no case folder."},
-        "homeRetentionDays": {"type": "integer", "minimum": 1, "description": "How long a case stored under the engineer's home directory is kept unused. Default 14."}
+        "homeRetentionDays": {"type": "integer", "minimum": 1, "description": "How long a case or chat session stored under the engineer's home directory is kept unused. Default 7."},
+        "homeMaxSessions": {"type": "integer", "minimum": 1, "description": "Maximum number of case and chat sessions kept under the engineer's home directory; oldest unused sessions above this cap are swept. Default 15."}
       }
     },
     "collection": {
@@ -142,7 +143,17 @@
               "additionalProperties": false,
               "properties": {
                 "model": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.@_-]*$"},
-                "effort": {"$ref": "#/$defs/effort"}
+                "effort": {"$ref": "#/$defs/effort"},
+                "fallback": {
+                  "description": "An optional backup model and effort used automatically when the primary model's provider is unconfigured (missing API key environment variable), refuses authentication (HTTP 401/403), rate-limits (HTTP 429), fails at the server (HTTP 5xx), or cannot be reached over the transport. Never used on barred-account or egress-policy refusals, cancellation, or tool validation failures.",
+                  "type": "object",
+                  "required": ["model"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "model": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.@_-]*$"},
+                    "effort": {"$ref": "#/$defs/effort"}
+                  }
+                }
               }
             }
           },
@@ -159,7 +170,12 @@
               "properties": {
                 "provider": {"type": "string", "minLength": 1},
                 "model": {"type": "string", "minLength": 1},
-                "efforts": {"type": "array", "items": {"$ref": "#/$defs/effort"}, "uniqueItems": true}
+                "efforts": {"type": "array", "items": {"$ref": "#/$defs/effort"}, "uniqueItems": true},
+                "contextTokens": {
+                  "description": "The model's context window in tokens: when set, conversations compact automatically before exceeding 80% of this limit.",
+                  "type": "integer",
+                  "minimum": 4096
+                }
               }
             }
           },

@@ -116,6 +116,39 @@ func TestLiveOpeningCache(t *testing.T) {
 	}
 }
 
+// TestLiveEfforts probes which thinking levels COMPA_LIVE_GEMINI_MODEL accepts
+// on Vertex and logs the reasoning tokens reported at each level.
+func TestLiveEfforts(t *testing.T) {
+	project, location := modeltest.Vertex(t)
+	p, err := vertexgemini.New(context.Background(), vertexgemini.Options{Project: project, Location: location})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelID := modeltest.Model("COMPA_LIVE_GEMINI_MODEL", "gemini-3.8-flash")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	accepted := 0
+	for _, effort := range []string{"", "minimal", "low", "medium", "high"} {
+		out, err := p.Call(ctx, model.Request{
+			Model:           modelID,
+			Effort:          effort,
+			MaxOutputTokens: 256,
+			System:          "Answer concisely.",
+			Messages:        []model.Message{{Role: model.RoleUser, Text: "If 17 nodes have 3 pods each, how many pods are there? Reply with one short sentence."}},
+		}, nil)
+		if err != nil {
+			t.Logf("effort=%q: REFUSED (%v)", effort, err)
+			continue
+		}
+		accepted++
+		t.Logf("effort=%q: ACCEPTED model=%s input=%s output=%s reasoning=%s text=%q",
+			effort, out.ModelID, out.Usage.InputTokens, out.Usage.OutputTokens, out.Usage.ReasoningTokens, strings.TrimSpace(out.Text))
+	}
+	if accepted == 0 {
+		t.Fatalf("%s accepted no effort level", modelID)
+	}
+}
+
 // synthetic is synthetic log text of about tokens tokens by the engine's
 // estimate.
 func synthetic(label string, tokens int) string {

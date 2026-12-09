@@ -67,6 +67,9 @@ func (e *Engine) companionTools(ctx context.Context, c *openCase) []companion.To
 	}
 	out = append(out, k.command(), k.runTool(), k.describeTool())
 	out = append(out, k.evidenceTools()...)
+	if e.documents != nil {
+		out = append(out, k.convertDocument())
+	}
 	out = append(out, k.loadExpert())
 	if e.hasReferences(ctx, c) {
 		out = append(out, k.readReference())
@@ -570,7 +573,7 @@ func (k toolkit) evidenceTools() []companion.Tool {
 					}
 					args[n] = strings.Join(ids, " ")
 				}
-				rec, read := evidenceToolsFor(k.c, withdrawn(k.c))[id](ctx, args)
+				rec, read := evidenceToolsForEngine(k.e, k.c, withdrawn(k.c))[id](ctx, args)
 				if rec.Status != collect.StatusOK {
 					return refused("%s: %s", name, k.names(rec.Reason))
 				}

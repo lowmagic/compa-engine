@@ -41,6 +41,18 @@ type ReferenceAdapter interface {
 	Offer() ReferenceOffer
 }
 
+// ReferenceMatcher is implemented beside ReferenceAdapter by an adapter
+// that can pick out identifiers of its own documents mentioned verbatim
+// in a case's description or comments — such as knowledge-base URLs or
+// issue-tracker keys — without calling a model or a service.
+type ReferenceMatcher interface {
+	ExtractReferences(text string) []ReferenceID
+}
+
+// maxWarmReferences bounds how many referenced documents warming and
+// preparation pre-fetch for one case.
+const maxWarmReferences = 12
+
 // Lookup is a knowledge-base operation a model asks for: one a
 // LookupOffer offers, with its parameters.
 type Lookup struct {
@@ -290,6 +302,8 @@ func (e *Engine) search(ctx context.Context, c *openCase, q ReferenceQuery, from
 	}
 	if res.Outcome != SearchComplete && res.Outcome != SearchTruncated {
 		res.Documents = nil
+	} else if len(res.Documents) > 1 {
+		res.Documents = e.rerankSearchHits(ctx, c, q.Text, res.Documents)
 	}
 	res.QuerySent = q.Text
 	it := searchItem(q, res, lookupFailure(err), c.now().UTC())
@@ -411,6 +425,11 @@ func (e *Engine) fetch(ctx context.Context, c *openCase, ref ReferenceID, page i
 		doc.Outcome = FetchTruncated
 	}
 	it := documentItem(ref.Service, doc, lookupFailure(err))
+	if doc.Body != "" {
+		if warn := e.promptInjectionNote(ctx, c, doc.Body); warn != "" {
+			it.Note += "; " + warn
+		}
+	}
 	if err := c.ev.Add(it); err != nil {
 		return evidence.Item{}, false, err
 	}
@@ -530,4 +549,99 @@ func (e *Engine) runLookup(ctx context.Context, c *openCase, l Lookup, fromCase 
 		return e.fetch(ctx, c, ref, intParam(l.Params, "page", 1), fromCase)
 	}
 	return evidence.Item{}, false, fmt.Errorf("a lookup is a search or a fetch, not %q", l.Operation)
+}
+
+// hasReferenceMatchers reports whether any registered reference adapter
+// implements ReferenceMatcher and offers ReferenceFetch.
+func (e *Engine) hasReferenceMatchers() bool {
+	for _, a := range e.references {
+		if _, ok := a.(ReferenceMatcher); ok && offersFetch(a.Offer()) {
+			return true
+		}
+	}
+	return false
+}
+
+func offersFetch(o ReferenceOffer) bool {
+	for _, op := range o.Operations {
+		if op == ReferenceFetch {
+			return true
+		}
+	}
+	return false
+}
+
+// extractCaseReferences extracts unique document references mentioned in
+// the case's current details and non-excluded comments, newest comments
+// first after the description, capped at maxWarmReferences.
+func (e *Engine) extractCaseReferences(c *openCase) ([]ReferenceID, error) {
+	services := make([]string, 0, len(e.references))
+	matchers := map[string]ReferenceMatcher{}
+	validKinds := map[string]map[string]bool{}
+	for id, a := range e.references {
+		m, ok := a.(ReferenceMatcher)
+		if !ok || !offersFetch(a.Offer()) {
+			continue
+		}
+		services = append(services, id)
+		matchers[id] = m
+		ks := map[string]bool{}
+		for _, k := range a.Offer().Kinds {
+			ks[strings.ToLower(k)] = true
+		}
+		validKinds[id] = ks
+	}
+	if len(services) == 0 {
+		return nil, nil
+	}
+	sort.Strings(services)
+
+	ids, err := companionItems(c)
+	if err != nil {
+		return nil, err
+	}
+	var texts []string
+	for _, id := range ids {
+		it, err := c.ev.Get(id)
+		if err != nil {
+			return nil, err
+		}
+		switch it.Ref.Type {
+		case TypeCaseMetadata:
+			if _, body, ok := strings.Cut(string(it.Content), "\n\n"); ok && body != "" {
+				texts = append(texts, body)
+			}
+		case TypeCaseComment:
+			if cm := commentOf(id, it.Content); cm.Body != "" {
+				texts = append(texts, cm.Body)
+			}
+		}
+	}
+
+	type key struct{ service, kind, id string }
+	seen := map[key]bool{}
+	var out []ReferenceID
+	for _, body := range texts {
+		for _, svc := range services {
+			for _, ref := range matchers[svc].ExtractReferences(body) {
+				ref.Service = svc
+				ref.ID = strings.TrimSpace(ref.ID)
+				kindLower := strings.ToLower(strings.TrimSpace(ref.Kind))
+				if ref.ID == "" || !validKinds[svc][kindLower] {
+					continue
+				}
+				ref.Kind = kindLower
+				k := key{svc, kindLower, strings.ToUpper(ref.ID)}
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				out = append(out, ref)
+				if len(out) >= maxWarmReferences {
+					return out, nil
+				}
+			}
+		}
+	}
+	return out, nil
 }

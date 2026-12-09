@@ -32,7 +32,10 @@ func (l *commandLine) chatOn(ctx context.Context, id string, o chat.Options, in 
 	if !interactive(in, out) {
 		return errNoTerminal
 	}
-	s, err := l.e.StartSession(ctx, id, l.fetchOffer(in, out))
+	s, err := l.e.StartSessionWith(ctx, id, engine.SessionOptions{
+		Fetch: l.fetchOfferWarm(in, out),
+		Call:  !o.NoOpen,
+	})
 	if err != nil {
 		return err
 	}
@@ -76,11 +79,21 @@ func isTerminal(f *os.File) bool {
 // ask on. A fetch that fails is said, and the case opens without its
 // folder; only a cancelled one stops it.
 func (l *commandLine) fetchOffer(in io.Reader, out io.Writer) func(context.Context, string) error {
+	fw := l.fetchOfferWarm(in, out)
+	if fw == nil {
+		return nil
+	}
+	return func(ctx context.Context, id string) error {
+		return fw(ctx, id, nil)
+	}
+}
+
+func (l *commandLine) fetchOfferWarm(in io.Reader, out io.Writer) func(context.Context, string, func()) error {
 	f, ok := l.artifacts.(engine.ArtifactFetcher)
 	if !ok || !interactive(in, out) {
 		return nil
 	}
-	return func(ctx context.Context, id string) error {
+	return func(ctx context.Context, id string, warm func()) error {
 		_, err := l.artifacts.Root(ctx, id)
 		if !errors.Is(err, engine.ErrNoArtifacts) {
 			return nil
@@ -100,6 +113,9 @@ func (l *commandLine) fetchOffer(in io.Reader, out io.Writer) func(context.Conte
 		case "", "y", "yes":
 		default:
 			return nil
+		}
+		if warm != nil {
+			warm()
 		}
 		if err := f.Fetch(ctx, id, in, out); err != nil {
 			if ctx.Err() != nil {
@@ -137,7 +153,10 @@ func readLine(ctx context.Context, in io.Reader) (string, error) {
 // askOnce runs one turn of the case's conversation, the case prepared
 // first as the chat's opening prepares it, and prints the answer.
 func (l *commandLine) askOnce(ctx context.Context, id, question string, in io.Reader, out io.Writer) error {
-	s, err := l.e.StartSession(ctx, id, l.fetchOffer(in, out))
+	s, err := l.e.StartSessionWith(ctx, id, engine.SessionOptions{
+		Fetch: l.fetchOfferWarm(in, out),
+		Call:  true,
+	})
 	if err != nil {
 		return err
 	}

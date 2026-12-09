@@ -436,3 +436,75 @@ Delivers: User interface.
 Done when: `make check` passes; `chat.TestToolPathPriority`, `TestToolLineShowsTheQuestion` and
 `TestBatchedToolLineGivesEachCallItsQuestion` verify `NNNN` prefix extraction, question-before-path ordering, trailing
 path shortening, ISO-date exclusion, and wrapped rows within terminal width.
+
+## 28. Home session sweep with age and count limits
+
+Status: done
+
+Home case stores (`~/.compa/cases/`) and standalone chat stores (`~/.local/share/compa/chats/`) are swept together
+whenever a case or chat session opens (`OpenCase`, `StartSession`, `StartChat`): unused sessions older than
+`storage.homeRetentionDays` (default 7 days) are removed first, then the least-recently-used unlocked sessions above
+`storage.homeMaxSessions` (default 15) are removed until at most the cap remains, never removing open stores or
+renewing `last_used` on inspection.
+
+Delivers: Evidence storage and retrieval.
+
+Done when: `make check` passes; `store.TestSweep`, `store.TestSweepMaxSessionsAndChats`,
+`engine.TestStartSessionAndChatSweepHome`, `cli_test.TestOpenSweepsExpiredHomeStores`, `config.TestDefaults` and
+`schema.TestFixtures` verify the 7-day retention default, the 15-session cap across cases and chats, configurable
+overrides, and sweeping on session/chat/case open.
+
+## 29. Workflow and command guide in chat (`/help`)
+
+Status: done
+
+Typing `/help` in the chat prints a colour-styled workflow guide into the terminal's scrollback: a brief orientation on
+what compa does (read-only triage and evidence gathering without diagnosing or mutating systems) and how to steer it,
+followed by commands and hotkeys grouped by workflow stage (`Triage & steer`, `Inspect & verify`, `Draft & share`,
+`Session & models`) reflecting the session's configured draft modes, models and reviewer availability. It calls no
+model and runs even while a turn is streaming.
+
+Delivers: User interface.
+
+Done when: `make check` passes; `chat.TestHelpCommand`, `TestHelpIncludesReviewerAndRunsDuringTurn` and
+`TestHelpLinesFitWidth` verify dynamic draft/model/reviewer rendering, zero model calls, availability while a turn runs,
+and terminal-width wrapping.
+
+## 30. Background case warming during artifact fetch and reference pre-fetching
+
+Status: done
+
+When `compa <case>` or `compa ask` confirms an `ArtifactFetcher.Fetch`, the engine opens the case's home store and warms
+the case in background goroutines while the fetch runs: reading comments, counting and identifying any readable
+pre-cached attachments whose modification time strictly predates the fetch (never writing to the artifact directory
+during the fetch), and, when an opening model call follows and the barred-accounts gate allows, starting the case ledger
+and pre-fetching page 1 of up to 12 referenced documents extracted by `ReferenceMatcher` adapters into
+`reference_document` evidence listed under `## Referenced documents` in the case block.
+
+Delivers: Source adapters and acquisition; Knowledge-base lookup; Case state and ledger.
+
+Done when: `make check` passes; `engine.TestWarmDuringFetch`, `TestWarmDuringFetchBarredAccountRefusesModelsAndLookups`
+and `TestWarmDuringFetchCaseStorageAdoptsHomeStore` verify concurrent fetch-time warming, pre-cached delta reuse,
+zero writes inside the artifact directory during fetch, barred-account gating, and `storage.location: case` store
+adoption.
+
+## 31. Profile fallback, per-model context bounds, FTS5 `evidence_search`, and auxiliary engine generics
+
+Status: done
+
+Profiles under `reasoning.profiles` accept an optional `fallback: {model, effort}` used automatically when the primary
+provider is unconfigured (unset `apiKeyEnv`) or fails before streaming due to refused authentication (`401`/`403`), rate
+limiting (`429`), server failure (`5xx`) or transport unavailability — enforcing the fallback provider's own egress gate
+and redaction policy and recording `source: "fallback"`, while never bypassing `barred_account` or `egress_refused`.
+Models accept optional `contextTokens` to auto-compact before overflowing smaller context windows; the `openai` provider
+parses `delta.reasoning_content` alongside `delta.reasoning` and returns typed `*openai.StatusError`; `pricing/vertex.yaml`
+includes `gemini-3.7-flash`. `engine.Options` adds optional `DocumentConverter` (`convert_document`), `Reranker`
+(reordering `evidence_search` SQLite `TEMP` FTS5 BM25 passages and reference search hits), and `SafetyChecker`
+(non-blocking prompt-injection notes and customer-draft flags), each defaulting to `nil` (fallback to nothing).
+
+Delivers: Model layer and providers; Evidence storage and retrieval; Answer checks.
+
+Done when: `make check` passes; `config.TestProfileFallbackAndContextTokens`,
+`openai.TestReasoningContentAndTypedStatusError`, `pricing.TestEstimate`,
+`engine.TestProfileFallbackOnUnsetAPIKeyAnd429AndNeverOnBarred`, `TestEvidenceSearchFTS5AndReranker` and
+`TestDocumentConverterAndSafetyChecker` verify fallback gating, redaction, citation exposure and `nil`/error degradation.

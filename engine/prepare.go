@@ -26,6 +26,11 @@ import (
 // variable so tests can shorten it.
 var ledgerWait = 60 * time.Second
 
+// referenceWarmWait bounds how long preparation waits for pre-fetching
+// referenced documents mentioned in the case before the opening model call.
+// A variable so tests can shorten it.
+var referenceWarmWait = 15 * time.Second
+
 // claudeCacheTTL is how long Anthropic's prompt cache keeps a prefix
 // unread: the provider's default lifetime, which the engine does not
 // extend.
@@ -97,22 +102,39 @@ func (s *Session) Prepare(ctx context.Context, o PrepareOptions) (Prepared, erro
 		return p, nil
 	}
 	st := &progress{tell: o.Progress}
-	st.set("reading the comments")
-	if err := s.ReadComments(ctx); err != nil {
-		if ctx.Err() != nil {
-			return p, ctx.Err()
+	if !s.consumeWarmedComments() {
+		st.set("reading the comments")
+		if err := s.ReadComments(ctx); err != nil {
+			if ctx.Err() != nil {
+				return p, ctx.Err()
+			}
+			p.Problems = append(p.Problems, err)
 		}
-		p.Problems = append(p.Problems, err)
 	}
 	p.Ledger.Blocked = s.LedgerBlocked(ctx)
+	ledgerWaitFrom := time.Now()
 	switch {
 	case p.Ledger.Blocked != "":
 	case !o.Call:
 		p.Ledger.NotAsked = true
 	default:
-		p.Ledger.Job = s.StartLedger(ctx, o.On, func(read, total int) {
+		ledgerProgress := func(read, total int) {
 			st.ledger(fmt.Sprintf("the ledger: reading %d of %d comments", read, total))
-		})
+		}
+		if wj := s.takeWarmedLedger(); wj != nil {
+			unread, uerr := s.LedgerUnread(ctx)
+			switch {
+			case !wj.ended():
+				wj.attach(o.On, ledgerProgress)
+				p.Ledger.Job = wj
+			case wj.err == nil && uerr == nil && unread == 0:
+				p.Ledger.Job = wj
+			}
+		}
+		if p.Ledger.Job == nil {
+			p.Ledger.Job = s.StartLedger(ctx, o.On, ledgerProgress)
+			ledgerWaitFrom = p.Ledger.Job.started
+		}
 		// The job outlives Prepare, but not a cancellation of it. Cancelled
 		// before Prepare returns, never by context.AfterFunc, whose stop can
 		// win the race against the cancellation it was to run.
@@ -122,6 +144,18 @@ func (s *Session) Prepare(ctx context.Context, o PrepareOptions) (Prepared, erro
 				job.Cancel()
 			}
 		}()
+	}
+	var refsDone chan struct{}
+	var cancelRefs context.CancelFunc
+	if o.Call && s.e.hasReferenceMatchers() && s.e.lookupAllowed(ctx, s.c, true) == nil {
+		var rctx context.Context
+		rctx, cancelRefs = context.WithTimeout(ctx, referenceWarmWait)
+		refsDone = make(chan struct{})
+		go func() {
+			defer close(refsDone)
+			s.warmReferences(rctx)
+		}()
+		defer cancelRefs()
 	}
 	st.set("counting the attachments")
 	if err := s.ReadCounts(ctx); err != nil {
@@ -139,9 +173,17 @@ func (s *Session) Prepare(ctx context.Context, o PrepareOptions) (Prepared, erro
 		p.Problems = append(p.Problems, err)
 	}
 	p.Inventory = inv
+	if refsDone != nil {
+		st.set("fetching referenced documents")
+		select {
+		case <-refsDone:
+		case <-ctx.Done():
+			return p, ctx.Err()
+		}
+	}
 	if j := p.Ledger.Job; j != nil {
 		st.set("")
-		wait := time.NewTimer(max(ledgerWait-time.Since(j.started), 0))
+		wait := time.NewTimer(max(ledgerWait-time.Since(ledgerWaitFrom), 0))
 		defer wait.Stop()
 		select {
 		case <-j.Done():
@@ -204,6 +246,41 @@ type LedgerJob struct {
 	done    chan struct{}
 	run     LedgerRun
 	err     error
+
+	cbMu              sync.Mutex
+	on                func(TalkEvent)
+	progress          func(read, total int)
+	lastRead, lastTot int
+}
+
+func (j *LedgerJob) attach(on func(TalkEvent), progress func(read, total int)) {
+	j.cbMu.Lock()
+	j.on = on
+	j.progress = progress
+	read, tot := j.lastRead, j.lastTot
+	j.cbMu.Unlock()
+	if progress != nil && tot > 0 {
+		progress(read, tot)
+	}
+}
+
+func (j *LedgerJob) emit(ev TalkEvent) {
+	j.cbMu.Lock()
+	fn := j.on
+	j.cbMu.Unlock()
+	if fn != nil {
+		fn(ev)
+	}
+}
+
+func (j *LedgerJob) reportProgress(read, total int) {
+	j.cbMu.Lock()
+	j.lastRead, j.lastTot = read, total
+	fn := j.progress
+	j.cbMu.Unlock()
+	if fn != nil {
+		fn(read, total)
+	}
 }
 
 // Done is closed once the run has ended.
@@ -249,15 +326,16 @@ func (s *Session) StartLedger(ctx context.Context, on func(TalkEvent), progress 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.job != nil && !s.job.ended() {
+		s.job.attach(on, progress)
 		return s.job
 	}
 	jctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	j := &LedgerJob{started: time.Now(), cancel: cancel, done: make(chan struct{})}
+	j := &LedgerJob{started: time.Now(), cancel: cancel, done: make(chan struct{}), on: on, progress: progress}
 	s.job = j
 	go func() {
 		defer close(j.done)
 		defer cancel()
-		j.run, j.err = s.updateLedger(jctx, on, progress)
+		j.run, j.err = s.updateLedger(jctx, j.emit, j.reportProgress)
 	}()
 	return j
 }
