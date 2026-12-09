@@ -34,7 +34,7 @@ reasoning:
     ledger: {model: claude-haiku-4-5}
     editor: {model: gemini-3.8-flash}
     reviewer: {model: claude-haiku-4-5}
-storage: {homeRetentionDays: 30}
+storage: {homeRetentionDays: 30, homeMaxSessions: 25}
 `
 
 func TestSupportName(t *testing.T) {
@@ -208,6 +208,9 @@ func TestParse(t *testing.T) {
 	if c.HomeRetention() != 30*24*time.Hour {
 		t.Errorf("home retention %s", c.HomeRetention())
 	}
+	if c.HomeMaxSessions() != 25 {
+		t.Errorf("home max sessions %d", c.HomeMaxSessions())
+	}
 	if c.MaxEgressClass() != "internal_network" {
 		t.Errorf("egress %s", c.MaxEgressClass())
 	}
@@ -276,8 +279,11 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.HomeRetention() != DefaultHomeRetention {
+	if c.HomeRetention() != DefaultHomeRetention || c.HomeRetention() != 7*24*time.Hour {
 		t.Errorf("default home retention %s", c.HomeRetention())
+	}
+	if c.HomeMaxSessions() != DefaultHomeMaxSessions || c.HomeMaxSessions() != 15 {
+		t.Errorf("default home max sessions %d", c.HomeMaxSessions())
 	}
 	if c.MaxEgressClass() != "local_only" || len(c.Policy().Binaries) != 0 {
 		t.Errorf("defaults: %s %v", c.MaxEgressClass(), c.Policy())

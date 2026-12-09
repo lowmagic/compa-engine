@@ -98,9 +98,15 @@ func (e *Engine) OpenCase(ctx context.Context, id string, fetch func(ctx context
 	}
 	// Swept after this case's store is open, so a case returning after
 	// its retention ran out is reopened, not removed first.
-	o.Removed, o.SweepErr = store.Sweep(e.home, e.config.HomeRetention(), time.Now())
+	o.Removed, o.SweepErr = e.sweepHome()
 	o.Experts = e.routed(s.kase)
 	return o, nil
+}
+
+// sweepHome removes home case and chat stores past the configured
+// retention or session cap.
+func (e *Engine) sweepHome() ([]string, error) {
+	return store.Sweep(e.home, e.config.HomeRetention(), e.config.HomeMaxSessions(), time.Now())
 }
 
 // StoreInfo is where a case's store and artifacts are.

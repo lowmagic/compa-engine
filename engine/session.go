@@ -43,6 +43,9 @@ func (e *Engine) StartSession(ctx context.Context, id string, fetch func(ctx con
 	if err != nil {
 		return nil, err
 	}
+	if _, err := e.sweepHome(); err != nil {
+		sc.c.notes = append(sc.c.notes, fmt.Sprintf("warning: sweeping old stores: %v", err))
+	}
 	return e.startedSession(sc), nil
 }
 

@@ -436,3 +436,20 @@ Delivers: User interface.
 Done when: `make check` passes; `chat.TestToolPathPriority`, `TestToolLineShowsTheQuestion` and
 `TestBatchedToolLineGivesEachCallItsQuestion` verify `NNNN` prefix extraction, question-before-path ordering, trailing
 path shortening, ISO-date exclusion, and wrapped rows within terminal width.
+
+## 28. Home session sweep with age and count limits
+
+Status: done
+
+Home case stores (`~/.compa/cases/`) and standalone chat stores (`~/.local/share/compa/chats/`) are swept together
+whenever a case or chat session opens (`OpenCase`, `StartSession`, `StartChat`): unused sessions older than
+`storage.homeRetentionDays` (default 7 days) are removed first, then the least-recently-used unlocked sessions above
+`storage.homeMaxSessions` (default 15) are removed until at most the cap remains, never removing open stores or
+renewing `last_used` on inspection.
+
+Delivers: Evidence storage and retrieval.
+
+Done when: `make check` passes; `store.TestSweep`, `store.TestSweepMaxSessionsAndChats`,
+`engine.TestStartSessionAndChatSweepHome`, `cli_test.TestOpenSweepsExpiredHomeStores`, `config.TestDefaults` and
+`schema.TestFixtures` verify the 7-day retention default, the 15-session cap across cases and chats, configurable
+overrides, and sweeping on session/chat/case open.

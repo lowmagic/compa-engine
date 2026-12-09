@@ -512,7 +512,7 @@ func TestSweep(t *testing.T) {
 	used := t0.Add(-90 * 24 * time.Hour)
 	mustOpen(t, caseFolder, "folder", clock(&used)).Close()
 
-	removed, err := Sweep(home, 14*24*time.Hour, t0)
+	removed, err := Sweep(home, 7*24*time.Hour, 15, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,6 +531,86 @@ func TestSweep(t *testing.T) {
 	defer s.Close()
 	if last, err := s.lastUsed(); err != nil || !last.Equal(t0.Add(-24*time.Hour)) {
 		t.Errorf("sweeping renewed a store: last used %v %v", last, err)
+	}
+}
+
+func TestSweepMaxSessionsAndChats(t *testing.T) {
+	home := t.TempDir()
+	addCase := func(id string, age time.Duration) string {
+		t.Helper()
+		dir, _, err := Location("", home, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		used := t0.Add(-age)
+		mustOpen(t, dir, id, clock(&used)).Close()
+		return dir
+	}
+	addChat := func(id string, age time.Duration) string {
+		t.Helper()
+		dir, err := ChatLocation(home, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		used := t0.Add(-age)
+		mustOpen(t, dir, id, clock(&used)).Close()
+		return dir
+	}
+
+	// Expired stores (older than 7 days) are swept first: one case and one chat.
+	expiredCase := addCase("case-expired", 8*24*time.Hour)
+	expiredChat := addChat("chat-expired", 10*24*time.Hour)
+
+	// Five recent sessions across cases and chats, plus one currently open/locked
+	// session that counts toward the cap of 3 but cannot be removed.
+	oldestChat := addChat("chat-oldest", 6*24*time.Hour)
+	olderCase := addCase("case-older", 5*24*time.Hour)
+	midCase := addCase("case-mid", 4*24*time.Hour)
+	newestChat := addChat("chat-newest", 2*24*time.Hour)
+	newestCase := addCase("case-newest", 1*24*time.Hour)
+
+	openChatDir := addChat("chat-open", 6*24*time.Hour+time.Hour)
+	openAt := t0.Add(-(6*24*time.Hour + time.Hour))
+	held := mustOpen(t, openChatDir, "chat-open", Options{Now: func() time.Time { return openAt }})
+	defer held.Close()
+
+	// Cap is 3: openChatDir (locked, 1) + newestCase + newestChat survive;
+	// expiredCase, expiredChat, oldestChat, olderCase, midCase are removed.
+	removed, err := Sweep(home, 7*24*time.Hour, 3, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRemoved := map[string]bool{
+		expiredCase: true,
+		expiredChat: true,
+		oldestChat:  true,
+		olderCase:   true,
+		midCase:     true,
+	}
+	if len(removed) != len(wantRemoved) {
+		t.Fatalf("removed %d (%v), want %d", len(removed), removed, len(wantRemoved))
+	}
+	for _, dir := range removed {
+		if !wantRemoved[dir] {
+			t.Errorf("unexpectedly removed %s", dir)
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s still exists after sweep: %v", dir, err)
+		}
+	}
+	for _, keep := range []string{openChatDir, newestChat, newestCase} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("%s was removed: %v", keep, err)
+		}
+	}
+	// Surviving stores must not have their last_used renewed by sweeping.
+	s, err := open(newestChat, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if last, err := s.lastUsed(); err != nil || !last.Equal(t0.Add(-2*24*time.Hour)) {
+		t.Errorf("sweeping renewed surviving chat: last used %v %v", last, err)
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -77,6 +78,17 @@ func Location(caseDir, home, caseID string) (dir string, inHome bool, err error)
 }
 
 func homeCases(home string) string { return filepath.Join(home, DirName, "cases") }
+
+func homeChats(home string) string { return filepath.Join(home, ".local", "share", "compa", "chats") }
+
+// ChatLocation is where a troubleshooting chat's store lives under the
+// engineer's home directory, which Sweep may remove.
+func ChatLocation(home, id string) (string, error) {
+	if !caseIDPattern.MatchString(id) {
+		return "", fmt.Errorf("store: chat ID %q cannot name a directory", id)
+	}
+	return filepath.Join(homeChats(home), id), nil
+}
 
 // Open opens the store in dir for caseID, creating it if needed, and holds
 // the case until Close. A store created for one case refuses another.
@@ -271,46 +283,115 @@ func (s *Store) lastUsed() (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, v)
 }
 
-// Sweep removes the case stores under the engineer's home directory that
-// have gone unused for longer than retention, and returns the directories
-// it removed. A store that is open, or whose use cannot be read, is kept.
-// Stores in case folders are never swept: they follow the case's own
-// retention.
-func Sweep(home string, retention time.Duration, now time.Time) ([]string, error) {
-	root := homeCases(home)
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+// closeReadOnly closes the database and releases the lock without renewing
+// last_used, so Sweep can inspect a store without keeping it alive.
+func (s *Store) closeReadOnly() {
+	if s.db != nil {
+		_ = s.db.Close() // read-only inspection; nothing was written
+		s.db = nil
 	}
+	_ = s.Close() // releases zstd handles and the flock
+}
+
+// removeLocked closes the database, removes dir while the flock is still
+// held, and releases the remaining handles.
+func removeLocked(s *Store, dir string) error {
+	if s.db != nil {
+		_ = s.db.Close() // close DB handle before removing its directory
+		s.db = nil
+	}
+	err := os.RemoveAll(dir)
+	_ = s.Close() // releases zstd handles and the flock
 	if err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+		return fmt.Errorf("store: %w", err)
+	}
+	return nil
+}
+
+// Sweep removes case and chat stores under the engineer's home directory that
+// have gone unused for longer than retention, and then removes the oldest
+// unused stores until at most maxSessions remain across both directories.
+// Returns the directories removed. A store that is open, or whose use cannot
+// be read, is kept and still counts toward maxSessions. Stores in case folders
+// are never swept: they follow the case's own retention.
+func Sweep(home string, retention time.Duration, maxSessions int, now time.Time) ([]string, error) {
+	type candidate struct {
+		dir      string
+		lastUsed time.Time
 	}
 	var removed []string
-	for _, e := range entries {
-		if !e.IsDir() {
+	var survivors []candidate
+	kept := 0
+	for _, root := range []string{homeCases(home), homeChats(home)} {
+		entries, err := os.ReadDir(root)
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		dir := filepath.Join(root, e.Name())
-		if _, err := os.Stat(filepath.Join(dir, "case.db")); err != nil {
-			continue // not a store
+		if err != nil {
+			return removed, fmt.Errorf("store: %w", err)
 		}
-		s, err := open(dir, Options{})
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			dir := filepath.Join(root, e.Name())
+			if _, err := os.Stat(filepath.Join(dir, "case.db")); err != nil {
+				continue // not a store
+			}
+			s, err := open(dir, Options{})
+			if err != nil {
+				kept++
+				continue
+			}
+			last, err := s.lastUsed()
+			if err != nil {
+				kept++
+				s.closeReadOnly()
+				continue
+			}
+			if retention > 0 && now.Sub(last) > retention {
+				if err := removeLocked(s, dir); err != nil {
+					return removed, err
+				}
+				removed = append(removed, dir)
+				continue
+			}
+			s.closeReadOnly()
+			survivors = append(survivors, candidate{dir: dir, lastUsed: last})
+		}
+	}
+	if maxSessions <= 0 || kept+len(survivors) <= maxSessions {
+		return removed, nil
+	}
+	slices.SortFunc(survivors, func(a, b candidate) int {
+		if c := a.lastUsed.Compare(b.lastUsed); c != 0 {
+			return c
+		}
+		return strings.Compare(a.dir, b.dir)
+	})
+	excess := kept + len(survivors) - maxSessions
+	for _, cand := range survivors {
+		if excess <= 0 {
+			break
+		}
+		if _, err := os.Stat(filepath.Join(cand.dir, "case.db")); err != nil {
+			excess--
+			continue
+		}
+		s, err := open(cand.dir, Options{})
 		if err != nil {
 			continue
 		}
 		last, err := s.lastUsed()
-		expired := err == nil && now.Sub(last) > retention
-		// Release without touching, so reading a store does not renew it.
-		s.db.Close()
-		s.db = nil
-		if expired {
-			if err := os.RemoveAll(dir); err != nil {
-				s.Close()
-				return removed, fmt.Errorf("store: %w", err)
-			}
-			removed = append(removed, dir)
+		if err != nil || !last.Equal(cand.lastUsed) {
+			s.closeReadOnly()
+			continue
 		}
-		s.Close()
+		if err := removeLocked(s, cand.dir); err != nil {
+			return removed, err
+		}
+		removed = append(removed, cand.dir)
+		excess--
 	}
 	return removed, nil
 }

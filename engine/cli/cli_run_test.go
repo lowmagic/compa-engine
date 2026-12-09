@@ -422,17 +422,29 @@ func TestSharedCaseFolderAllowsConcurrentHomeStores(t *testing.T) {
 func TestOpenSweepsExpiredHomeStores(t *testing.T) {
 	e := newEnv(t)
 	expired := filepath.Join(e.home, store.DirName, "cases", "00000003")
-	old := time.Now().Add(-15 * 24 * time.Hour)
+	old := time.Now().Add(-8 * 24 * time.Hour)
 	s, err := store.Open(expired, "00000003", store.Options{Now: func() time.Time { return old }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
-	if out := e.ok("case", "open", "00000001"); !strings.Contains(out, "removed an expired store: "+expired) {
-		t.Errorf("open:\n%s", out)
+	expiredChat, err := store.ChatLocation(e.home, "chat-old")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(expired); err == nil {
-		t.Error("the expired store is still there")
+	cs, err := store.Open(expiredChat, "chat-old", store.Options{Now: func() time.Time { return old }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs.Close()
+	out := e.ok("case", "open", "00000001")
+	for _, dir := range []string{expired, expiredChat} {
+		if !strings.Contains(out, "removed an expired store: "+dir) {
+			t.Errorf("open missing %s:\n%s", dir, out)
+		}
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("the expired store %s is still there", dir)
+		}
 	}
 }
 

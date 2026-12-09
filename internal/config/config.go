@@ -131,14 +131,22 @@ const (
 type Storage struct {
 	// Location selects where case stores live: home (default) or case.
 	Location string `json:"location,omitempty"`
-	// HomeRetentionDays is how long a case stored under the engineer's
-	// home directory is kept unused.
+	// HomeRetentionDays is how long a case or chat session stored under the
+	// engineer's home directory is kept unused.
 	HomeRetentionDays int `json:"homeRetentionDays,omitempty"`
+	// HomeMaxSessions is the maximum number of case and chat sessions kept
+	// under the engineer's home directory.
+	HomeMaxSessions int `json:"homeMaxSessions,omitempty"`
 }
 
-// DefaultHomeRetention is how long an unused case under the engineer's
-// home directory is kept (docs/SPEC.md §2).
-const DefaultHomeRetention = 14 * 24 * time.Hour
+const (
+	// DefaultHomeRetention is how long an unused case or chat session under
+	// the engineer's home directory is kept (docs/SPEC.md §2).
+	DefaultHomeRetention = 7 * 24 * time.Hour
+	// DefaultHomeMaxSessions is the maximum number of case and chat
+	// sessions kept under the engineer's home directory (docs/SPEC.md §2).
+	DefaultHomeMaxSessions = 15
+)
 
 // StoreLocation returns the configured store location, defaulting to home.
 func (c *Config) StoreLocation() string {
@@ -148,11 +156,22 @@ func (c *Config) StoreLocation() string {
 	return StoreLocationHome
 }
 
+// HomeRetention returns how long an unused session under the engineer's
+// home directory is kept before being swept.
 func (c *Config) HomeRetention() time.Duration {
 	if d := c.Storage.HomeRetentionDays; d > 0 {
 		return time.Duration(d) * 24 * time.Hour
 	}
 	return DefaultHomeRetention
+}
+
+// HomeMaxSessions returns the maximum number of sessions kept under the
+// engineer's home directory before the oldest unused ones are swept.
+func (c *Config) HomeMaxSessions() int {
+	if n := c.Storage.HomeMaxSessions; n > 0 {
+		return n
+	}
+	return DefaultHomeMaxSessions
 }
 
 type Reasoning struct {

@@ -989,8 +989,11 @@ func (e *Engine) StartChat(ctx context.Context, id, dir string) (*Session, error
 	if id == "" {
 		id = "chat-" + time.Now().UTC().Format("20060102-150405")
 	}
-	storeDir := filepath.Join(e.home, ".local", "share", "compa", "chats", id)
-	_, err := os.Stat(storeDir)
+	storeDir, err := store.ChatLocation(e.home, id)
+	if err != nil {
+		return nil, fmt.Errorf("chat name: %w", err)
+	}
+	_, err = os.Stat(storeDir)
 	resumed := err == nil
 	if err := os.MkdirAll(storeDir, 0o700); err != nil {
 		return nil, err
@@ -1005,6 +1008,9 @@ func (e *Engine) StartChat(ctx context.Context, id, dir string) (*Session, error
 	}
 	c := newOpenCase(id, root, storeDir, true, st)
 	c.chat = true
+	if _, err := e.sweepHome(); err != nil {
+		c.notes = append(c.notes, fmt.Sprintf("warning: sweeping old stores: %v", err))
+	}
 	return &Session{caseStore: &CaseStore{e: e, c: c}}, nil
 }
 
