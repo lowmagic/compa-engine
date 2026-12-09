@@ -453,3 +453,19 @@ Done when: `make check` passes; `store.TestSweep`, `store.TestSweepMaxSessionsAn
 `engine.TestStartSessionAndChatSweepHome`, `cli_test.TestOpenSweepsExpiredHomeStores`, `config.TestDefaults` and
 `schema.TestFixtures` verify the 7-day retention default, the 15-session cap across cases and chats, configurable
 overrides, and sweeping on session/chat/case open.
+
+## 29. Workflow and command guide in chat (`/help`)
+
+Status: done
+
+Typing `/help` in the chat prints a colour-styled workflow guide into the terminal's scrollback: a brief orientation on
+what compa does (read-only triage and evidence gathering without diagnosing or mutating systems) and how to steer it,
+followed by commands and hotkeys grouped by workflow stage (`Triage & steer`, `Inspect & verify`, `Draft & share`,
+`Session & models`) reflecting the session's configured draft modes, models and reviewer availability. It calls no
+model and runs even while a turn is streaming.
+
+Delivers: User interface.
+
+Done when: `make check` passes; `chat.TestHelpCommand`, `TestHelpIncludesReviewerAndRunsDuringTurn` and
+`TestHelpLinesFitWidth` verify dynamic draft/model/reviewer rendering, zero model calls, availability while a turn runs,
+and terminal-width wrapping.

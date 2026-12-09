@@ -154,7 +154,7 @@ Typing `/` opens the command list above the status bar, filtered by what follows
 
 Keys: enter sends; `ctrl+y` copies the last answer or draft as `/copy` does; `ctrl+o` prints the last turn's tool calls and results in full; `ctrl+c` cancels a running turn, and pressed again, or with no turn running, quits.
 
-Commands, ten:
+Commands, eleven:
 
 - `/draft [mode] [intention]` — a comment for a mode from the configuration (`comments.intentions`, the engine's base set — `internal`, `update`, `kcs` — unless the deployment replaces it, in the house style, `comments.style`), with optional free-text steering instructions; `[eN:lines]` citations are checked by the engine and editor and stripped outside fenced blocks and inline code for display and copying; kept as an item; the modes are listed when none is given. Choosing a single lettered `Next` item beginning with `Draft` dispatches through `/draft` with the matching mode and that item as steering, stripping `[eN:...]` tags and keeping the draft the same way. Never posted by the engine.
 - `/copy [aN]` — copy the last answer or draft, or `aN`, as the engineer was shown it — a draft's citations taken out — as Markdown, to the clipboard through OSC 52, which reaches it over SSH; `ctrl+y` copies the last.
@@ -165,6 +165,7 @@ Commands, ten:
 - `/check [aN]` — open the browser's checks tab (§The evidence browser) at the findings of the last answer, or `aN`, at its first span not judged, else its first finding (`docs/MODEL_API.md` §Answer checks).
 - `/model [model] [effort]` — show or switch the model and effort.
 - `/compact` — write a handoff and continue in a new linked conversation: in a case, begun from the case's state, the ledger, the handoff and what is carried from the old one, the summary reload (`docs/MODEL_API.md` §The conversation, Reopening); in a chat, from the handoff (`docs/MODEL_API.md` §The conversation, Compaction).
+- `/help` — print a compact workflow guide — what compa does, how to steer it, and its commands and keys — into the scrollback, calling no model and usable while a turn runs.
 - `/debug [on|off|usage|experts|load <expert>|ranked]` — `on`: every call's input size, cache share and timing inline from then on, and each tool call's question and answers whole, an answer's flags beside it; `off`: the quiet chat again; `usage`: tokens and cost by conversation, consult and model; `experts`: the installed experts, with those loaded; `load <expert>`: load an expert's guidance into the conversation; `ranked`: the evidence the conversation used, ranked by what was done with each and how recently, with its lines and why, no model call; with none, whether it is on and the arguments.
 - `!` — open the engineer's shell in the case's folder, the chat giving it the terminal until it ends (§Shell lifecycle).
 

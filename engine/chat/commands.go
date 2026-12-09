@@ -31,6 +31,7 @@ var commandCatalog = []commandSpec{
 	{name: "review", args: "[--ranked] [aN]", description: "Have the reviewer review the last answer, or an answer/draft; --ranked adds evidence used, not cited", waitsForTurn: true},
 	{name: "model", args: "[model] [effort]", description: "Show or change the model", waitsForTurn: true, idleWithoutArgs: true},
 	{name: "compact", description: "Write a handoff and go on in a new conversation from the case's state", waitsForTurn: true},
+	{name: "help", description: "Show how compa works and the workflow commands and keys"},
 	{name: "debug", args: "[on|off|usage|experts|load <expert>|ranked]", description: "Call diagnostics on or off, usage, the experts, loading one, the ranked evidence"},
 }
 
@@ -125,6 +126,8 @@ func (m *model) command(line string) bool {
 		m.chooseModel(strings.Fields(arg))
 	case "compact":
 		m.compact()
+	case "help":
+		m.printHelp()
 	case "debug":
 		m.debugCommand(arg)
 	default:
