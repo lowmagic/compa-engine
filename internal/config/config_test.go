@@ -395,3 +395,47 @@ func TestVertexSettings(t *testing.T) {
 		t.Errorf("configured: %+v %v", v, notes)
 	}
 }
+
+func TestProfileFallbackAndContextTokens(t *testing.T) {
+	const doc = `apiVersion: compa.lowmag.cc/config/v1alpha1
+kind: Config
+reasoning:
+  models:
+    local-chat: {provider: openai, model: local-model-v1, contextTokens: 131072}
+    cloud-flash: {provider: vertex-gemini, model: gemini-3.7-flash, efforts: [low, medium, high]}
+  profiles:
+    ledger:
+      model: local-chat
+      fallback: {model: cloud-flash, effort: medium}
+`
+	c, err := Parse([]byte(doc), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := c.Profile("comments.ledger")
+	if !pc.Defined || pc.ModelName != "local-chat" || pc.ContextTokens != 131072 || pc.Fallback == nil {
+		t.Fatalf("Profile(comments.ledger) = %+v", pc)
+	}
+	if fb := pc.Fallback; fb.Source != "fallback" || fb.ModelName != "cloud-flash" || fb.Model != "gemini-3.7-flash" || fb.Effort != "medium" {
+		t.Errorf("Fallback = %+v", fb)
+	}
+	chosen, err := c.WithModel(pc, "cloud-flash", "low")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chosen.Fallback != nil || chosen.Source != "engineer" {
+		t.Errorf("WithModel should clear Fallback: %+v", chosen)
+	}
+
+	// Fallback target must pass the same model & effort validation as primary.
+	for name, bad := range map[string]string{
+		"undefined fallback model": strings.Replace(doc, "model: cloud-flash", "model: missing", 1),
+		"missing required effort":  strings.Replace(doc, "effort: medium", "", 1),
+		"effort on no-effort":      strings.Replace(doc, "{model: cloud-flash, effort: medium}", "{model: local-chat, effort: low}", 1),
+		"contextTokens too small":  strings.Replace(doc, "contextTokens: 131072", "contextTokens: 100", 1),
+	} {
+		if _, err := Parse([]byte(bad), "/"); err == nil {
+			t.Errorf("%s: expected validation error", name)
+		}
+	}
+}

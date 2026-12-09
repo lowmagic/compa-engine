@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -137,24 +140,142 @@ func (s *Session) turn(ctx context.Context, kind companion.Kind, message string,
 // loop is the companion's loop for the session's case, on the model the
 // engineer chose or the companion's profile names.
 func (s *Session) loop(ctx context.Context) (*companion.Loop, error) {
-	e, c := s.e, s.c
 	pc, err := s.profile()
 	if err != nil {
 		return nil, err
 	}
-	p, err := e.modelProvider(pc.Provider)
-	if err != nil {
+	l := s.storeLoop(ctx)
+	if err := s.e.attachLoopModel(l, s.c, companionTask, pc); err != nil {
 		return nil, err
 	}
+	return l, nil
+}
+
+var errMissingAPIKey = errors.New("API key environment variable is not set")
+
+// activeProfile switches a profile up front to its configured fallback when
+// the primary provider's required API key environment variable is unset and
+// no custom provider was injected.
+func (e *Engine) activeProfile(pc config.ProfileChoice) config.ProfileChoice {
+	if pc.Defined && pc.Fallback != nil && pc.Provider == openai.ID && !e.hasCustomProvider(openai.ID) {
+		if o := e.config.OpenAISettings(); o.APIKeyEnv != "" && os.Getenv(o.APIKeyEnv) == "" {
+			return *pc.Fallback
+		}
+	}
+	return pc
+}
+
+func (e *Engine) hasCustomProvider(id string) bool {
+	e.modelsMu.Lock()
+	defer e.modelsMu.Unlock()
+	p, ok := e.models[id]
+	if !ok {
+		return false
+	}
+	_, deferred := p.(*deferredProvider)
+	return !deferred
+}
+
+// attachLoopModel configures l's provider, model, effort, context limits,
+// gate, redaction policy, recorder and optional fallback target.
+func (e *Engine) attachLoopModel(l *companion.Loop, c *openCase, task string, pc config.ProfileChoice) error {
+	pc = e.activeProfile(pc)
+	p, err := e.modelProvider(pc.Provider)
+	if err != nil {
+		return err
+	}
 	d := p.Describe()
-	l := s.storeLoop(ctx)
 	l.Provider, l.Model, l.Effort = p, pc.Model, pc.Effort
+	if pc.ContextTokens > 0 {
+		l.ContextLimit = pc.ContextTokens * 80 / 100
+		if compact := pc.ContextTokens * 65 / 100; compact < companion.DefaultCompactAt {
+			l.CompactAt = compact
+		}
+	}
 	l.Gate = e.companionGate(c, d.EgressClass)
 	l.Policy = redact.For(d.EgressClass)
 	l.Record = func(inv companion.Invocation) error {
-		return recordCall(c, companionTask, pc, d, inv)
+		return recordCall(c, task, pc, d, inv)
 	}
-	return l, nil
+	if pc.Fallback != nil {
+		fb := *pc.Fallback
+		fbP, err := e.modelProvider(fb.Provider)
+		if err != nil {
+			return err
+		}
+		fbD := fbP.Describe()
+		l.Fallback = &companion.LoopFallback{
+			Provider: fbP,
+			Model:    fb.Model,
+			Effort:   fb.Effort,
+			Gate:     e.companionGate(c, fbD.EgressClass),
+			Policy:   redact.For(fbD.EgressClass),
+			Record: func(inv companion.Invocation) error {
+				return recordCall(c, task, fb, fbD, inv)
+			},
+			ShouldSwitch: isProviderUnavailable,
+			Warning:      e.fallbackWarning(pc, fb),
+		}
+	}
+	return nil
+}
+
+func (e *Engine) fallbackWarning(primary, fb config.ProfileChoice) func(error) string {
+	return func(err error) string {
+		var se *openai.StatusError
+		if primary.Provider == openai.ID && errors.As(err, &se) && (se.StatusCode == http.StatusUnauthorized || se.StatusCode == http.StatusForbidden) {
+			if env := e.config.OpenAISettings().APIKeyEnv; env != "" {
+				return fmt.Sprintf("primary model %s refused authentication (%d); renew %s — using fallback %s", primary.ModelName, se.StatusCode, env, fb.ModelName)
+			}
+		}
+		return fmt.Sprintf("primary model %s unavailable (%v); using fallback %s", primary.ModelName, err, fb.ModelName)
+	}
+}
+
+// isProviderUnavailable reports whether err represents a missing credential,
+// refused authentication, rate limit, server failure or transport failure on
+// which a profile's fallback model should run. It never matches barred-account
+// or egress refusals, cancellation, or model output/tool validation errors.
+func isProviderUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch {
+	case errors.Is(err, context.Canceled),
+		errors.Is(err, companion.ErrBarred),
+		errors.Is(err, companion.ErrEgress),
+		errors.Is(err, companion.ErrEgressClass),
+		errors.Is(err, model.ErrOutputLimit),
+		errors.Is(err, model.ErrStopped):
+		return false
+	case errors.Is(err, errMissingAPIKey),
+		errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, io.EOF),
+		errors.Is(err, io.ErrUnexpectedEOF):
+		return true
+	}
+	var se *openai.StatusError
+	if errors.As(err, &se) {
+		switch se.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusRequestTimeout, http.StatusTooManyRequests:
+			return true
+		}
+		return se.StatusCode >= http.StatusInternalServerError
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return true
+	}
+	msg := err.Error()
+	for _, token := range []string{
+		"UNAVAILABLE", "RESOURCE_EXHAUSTED", "UNAUTHENTICATED", "DEADLINE_EXCEEDED",
+		"429", "502", "503", "504", "connection refused", "no such host",
+	} {
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
+	return false
 }
 
 // storeLoop is the companion's loop without a model: enough to estimate
@@ -335,7 +456,7 @@ func (e *Engine) modelProvider(id string) (model.Provider, error) {
 			key := ""
 			if o.APIKeyEnv != "" {
 				if key = os.Getenv(o.APIKeyEnv); key == "" {
-					return nil, fmt.Errorf("openai: %s is not set (reasoning.openai.apiKeyEnv)", o.APIKeyEnv)
+					return nil, fmt.Errorf("openai: %w: %s is not set (reasoning.openai.apiKeyEnv)", errMissingAPIKey, o.APIKeyEnv)
 				}
 			}
 			return openai.New(openai.Options{BaseURL: o.BaseURL, APIKey: key, EgressClass: o.EgressClass, CacheMarks: o.CacheMarks})

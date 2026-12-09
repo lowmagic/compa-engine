@@ -172,7 +172,7 @@ func reviewText(r Review) string {
 // ReviewerModel is the model ID the reviewer calls, or nothing where the
 // deployment configures no reviewer.
 func (s *Session) ReviewerModel() string {
-	pc := s.e.config.Profile(ReviewTask)
+	pc := s.e.activeProfile(s.e.config.Profile(ReviewTask))
 	if !pc.Defined {
 		return ""
 	}
@@ -221,7 +221,13 @@ func (s *Session) Review(ctx context.Context, ask ReviewAsk, on func(TalkEvent))
 		s.keepCheck(ctx, run, checkFailed, why, on)
 		return Review{}, errors.New(why)
 	}
-	r := Review{Of: of.name, Model: pc.Model, Statements: run.statements,
+	usedModel := s.e.activeProfile(pc).Model
+	if run.madeBy != "" {
+		if inv, ierr := invocations.Get(s.c.st.DB(), run.madeBy); ierr == nil && inv.Model.ModelID != "" {
+			usedModel = inv.Model.ModelID
+		}
+	}
+	r := Review{Of: of.name, Model: usedModel, Statements: run.statements,
 		Findings: run.findings.Findings, Supported: run.findings.Supported, Skipped: run.findings.Skipped}
 	l := &companion.Loop{Store: st, Now: s.c.now}
 	fin, finished := finalContext(ctx)

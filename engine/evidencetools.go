@@ -72,12 +72,23 @@ var evidenceTools = []expert.Test{
 			"context": {Type: "integer", Default: 0, Minimum: bound(0), Maximum: bound(5)},
 			"max":     {Type: "integer", Default: 50, Minimum: bound(1), Maximum: bound(200)},
 		}},
+	{ID: toolSearch, Version: evidenceToolVersion,
+		Description: "Ranked passages across stored evidence matching free-text keywords (BM25, reranked when configured); numbered lines, max passages.",
+		Params: map[string]expert.Param{
+			"query": {Type: "string", MaxLength: 300},
+			"type":  {Type: "string", Default: ""},
+			"max":   {Type: "integer", Default: searchDefaultResults, Minimum: bound(1), Maximum: bound(searchMaxResults)},
+		}},
 }
 
 // evidenceToolsFor runs the evidence tools over a case's store, refusing
 // what out says is left out of what models read; each also says which
 // lines of which items its result gives under their stored numbers.
 func evidenceToolsFor(c *openCase, out func(string) bool) map[string]func(context.Context, map[string]any) (collect.Record, []linesRead) {
+	return evidenceToolsForEngine(nil, c, out)
+}
+
+func evidenceToolsForEngine(e *Engine, c *openCase, out func(string) bool) map[string]func(context.Context, map[string]any) (collect.Record, []linesRead) {
 	return map[string]func(context.Context, map[string]any) (collect.Record, []linesRead){
 		toolList: func(ctx context.Context, p map[string]any) (collect.Record, []linesRead) {
 			return listEvidence(c, out, p), nil
@@ -87,6 +98,9 @@ func evidenceToolsFor(c *openCase, out func(string) bool) map[string]func(contex
 		},
 		toolGrep: func(ctx context.Context, p map[string]any) (collect.Record, []linesRead) {
 			return grepEvidence(ctx, c, out, p)
+		},
+		toolSearch: func(ctx context.Context, p map[string]any) (collect.Record, []linesRead) {
+			return searchEvidence(ctx, e, c, out, p)
 		},
 	}
 }

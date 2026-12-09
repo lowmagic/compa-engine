@@ -243,7 +243,10 @@ func callAnswersOf(name string, args map[string]any) []ItemAnswer {
 type returnedItems map[string]bool
 
 // evidenceGrepTool is evidence.grep as the companion offers it.
-var evidenceGrepTool = strings.ReplaceAll(toolGrep, ".", "_")
+var (
+	evidenceGrepTool   = strings.ReplaceAll(toolGrep, ".", "_")
+	evidenceSearchTool = strings.ReplaceAll(toolSearch, ".", "_")
+)
 
 // add counts the items results returned, asked the calls they answer by
 // ID; short gives an item's short name from its name or ID.
@@ -261,6 +264,14 @@ func (r returnedItems) add(results []model.ToolResult, asked map[string]model.To
 			named = strParam(asked[res.CallID].Args, "id")
 		case evidenceGrepTool:
 			named = strParam(asked[res.CallID].Args, "ids")
+		case evidenceSearchTool:
+			for _, l := range strings.Split(res.Text, "\n") {
+				if rest, ok := strings.CutPrefix(l, "== "); ok {
+					if tok, _, _ := strings.Cut(rest, " "); shortName.MatchString(tok) {
+						r[tok] = true
+					}
+				}
+			}
 		}
 		for _, n := range strings.Fields(named) {
 			r[short(n)] = true

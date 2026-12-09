@@ -302,6 +302,8 @@ func (e *Engine) search(ctx context.Context, c *openCase, q ReferenceQuery, from
 	}
 	if res.Outcome != SearchComplete && res.Outcome != SearchTruncated {
 		res.Documents = nil
+	} else if len(res.Documents) > 1 {
+		res.Documents = e.rerankSearchHits(ctx, c, q.Text, res.Documents)
 	}
 	res.QuerySent = q.Text
 	it := searchItem(q, res, lookupFailure(err), c.now().UTC())
@@ -423,6 +425,11 @@ func (e *Engine) fetch(ctx context.Context, c *openCase, ref ReferenceID, page i
 		doc.Outcome = FetchTruncated
 	}
 	it := documentItem(ref.Service, doc, lookupFailure(err))
+	if doc.Body != "" {
+		if warn := e.promptInjectionNote(ctx, c, doc.Body); warn != "" {
+			it.Note += "; " + warn
+		}
+	}
 	if err := c.ev.Add(it); err != nil {
 		return evidence.Item{}, false, err
 	}

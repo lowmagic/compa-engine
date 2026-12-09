@@ -260,3 +260,28 @@ func TestDescribe(t *testing.T) {
 		t.Error("an unknown egress class was taken")
 	}
 }
+
+func TestReasoningContentAndTypedStatusError(t *testing.T) {
+	e := serve(t, http.StatusOK,
+		`{"model":"vendor/reasoner","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Step 1. "}}]}`,
+		`{"choices":[{"index":0,"delta":{"reasoning_content":"Step 2."}}]}`,
+		`{"choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]}`,
+	)
+	var thought strings.Builder
+	out, err := provider(t, e, false).Call(context.Background(), model.Request{Model: "vendor/reasoner"}, func(d model.Delta) {
+		thought.WriteString(d.Thinking)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Thinking != "Step 1. Step 2." || thought.String() != out.Thinking || out.Text != "Done." {
+		t.Errorf("reasoning_content = %q (streamed %q), text = %q", out.Thinking, thought.String(), out.Text)
+	}
+
+	e401 := serve(t, http.StatusUnauthorized)
+	_, err = provider(t, e401, false).Call(context.Background(), model.Request{Model: "m"}, nil)
+	var se *openai.StatusError
+	if !errors.As(err, &se) || se.StatusCode != http.StatusUnauthorized {
+		t.Errorf("expected *openai.StatusError with 401, got %T (%v)", err, err)
+	}
+}

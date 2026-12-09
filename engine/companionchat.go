@@ -75,6 +75,7 @@ func (s *Session) CompanionModel() (CompanionModel, error) {
 	if err != nil {
 		return CompanionModel{}, err
 	}
+	pc = s.e.activeProfile(pc)
 	return CompanionModel{Name: pc.ModelName, Effort: pc.Effort, Source: pc.Source}, nil
 }
 
@@ -134,6 +135,9 @@ func (s *Session) Draft(ctx context.Context, spec string, on func(TalkEvent)) (C
 		Kind: ItemDraft, Conversation: reply.Conversation, Intention: in.ID, Audience: in.Audience,
 		Text: StripDraftCites(reply.Text), CreatedAt: s.c.now(),
 	})
+	if err == nil && in.Audience == "customer" && s.e.safety != nil {
+		reply.Check.Safety = s.e.screenSafety(ctx, s.c, SafetyCustomerDraft, it.Text, "")
+	}
 	return it, reply, err
 }
 

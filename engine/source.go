@@ -237,6 +237,18 @@ type Options struct {
 	// References are the deployment's knowledge-base adapters, one per
 	// service ID; none where the deployment reaches no knowledge base.
 	References []ReferenceAdapter
+	// Documents converts rich attachment files (such as PDFs or slide
+	// decks) under the artifact root into Markdown; nil disables document
+	// conversion (fallback to nothing).
+	Documents DocumentConverter
+	// Reranker reorders candidate search hits or evidence passages by
+	// relevance to a redacted query; nil uses deterministic BM25 / source
+	// ordering alone (fallback to nothing).
+	Reranker Reranker
+	// Safety runs an auxiliary prompt-injection and customer-draft risk
+	// detector; nil disables auxiliary safety screening (fallback to
+	// nothing).
+	Safety SafetyChecker
 	// Sandbox runs collection commands in place of the platform's default
 	// mechanism (DefaultSandbox); nil means the default. It must pass
 	// engine/sandboxtest.
@@ -250,6 +262,9 @@ type Engine struct {
 	home      string
 	// references are the knowledge-base adapters by service ID.
 	references map[string]ReferenceAdapter
+	documents  DocumentConverter
+	reranker   Reranker
+	safety     SafetyChecker
 	// lazy guards installed, made on first use, which background work
 	// reaches from several goroutines.
 	lazy      sync.Mutex
@@ -279,7 +294,14 @@ func New(o Options) (*Engine, error) {
 	if o.Artifacts == nil {
 		return nil, errors.New("engine: no artifact source; pass Options.Artifacts (localdir.New for a directory of cases)")
 	}
-	e := &Engine{cases: o.Cases, artifacts: o.Artifacts, home: o.Home, bundle: o.Bundle, credentialFiles: o.CredentialFiles, sandbox: o.Sandbox, defaults: o.Config}
+	e := &Engine{
+		cases: o.Cases, artifacts: o.Artifacts, home: o.Home, bundle: o.Bundle,
+		credentialFiles: o.CredentialFiles, sandbox: o.Sandbox, defaults: o.Config,
+		documents: o.Documents, reranker: o.Reranker, safety: o.Safety,
+	}
+	if err := checkGenericAdapters(o.Documents, o.Reranker, o.Safety); err != nil {
+		return nil, err
+	}
 	refs, err := referencesByService(o.References)
 	if err != nil {
 		return nil, err

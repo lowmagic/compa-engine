@@ -487,3 +487,24 @@ Done when: `make check` passes; `engine.TestWarmDuringFetch`, `TestWarmDuringFet
 and `TestWarmDuringFetchCaseStorageAdoptsHomeStore` verify concurrent fetch-time warming, pre-cached delta reuse,
 zero writes inside the artifact directory during fetch, barred-account gating, and `storage.location: case` store
 adoption.
+
+## 31. Profile fallback, per-model context bounds, FTS5 `evidence_search`, and auxiliary engine generics
+
+Status: done
+
+Profiles under `reasoning.profiles` accept an optional `fallback: {model, effort}` used automatically when the primary
+provider is unconfigured (unset `apiKeyEnv`) or fails before streaming due to refused authentication (`401`/`403`), rate
+limiting (`429`), server failure (`5xx`) or transport unavailability — enforcing the fallback provider's own egress gate
+and redaction policy and recording `source: "fallback"`, while never bypassing `barred_account` or `egress_refused`.
+Models accept optional `contextTokens` to auto-compact before overflowing smaller context windows; the `openai` provider
+parses `delta.reasoning_content` alongside `delta.reasoning` and returns typed `*openai.StatusError`; `pricing/vertex.yaml`
+includes `gemini-3.7-flash`. `engine.Options` adds optional `DocumentConverter` (`convert_document`), `Reranker`
+(reordering `evidence_search` SQLite `TEMP` FTS5 BM25 passages and reference search hits), and `SafetyChecker`
+(non-blocking prompt-injection notes and customer-draft flags), each defaulting to `nil` (fallback to nothing).
+
+Delivers: Model layer and providers; Evidence storage and retrieval; Answer checks.
+
+Done when: `make check` passes; `config.TestProfileFallbackAndContextTokens`,
+`openai.TestReasoningContentAndTypedStatusError`, `pricing.TestEstimate`,
+`engine.TestProfileFallbackOnUnsetAPIKeyAnd429AndNeverOnBarred`, `TestEvidenceSearchFTS5AndReranker` and
+`TestDocumentConverterAndSafetyChecker` verify fallback gating, redaction, citation exposure and `nil`/error degradation.
