@@ -463,16 +463,22 @@ func caseBlock(c *openCase, inv *Inventory, supportName string) (string, []compa
 		return "", nil, err
 	}
 	older := comments[len(full):]
-	if len(older) == 0 {
-		return b.String(), shows, nil
-	}
-	fmt.Fprintf(&b, "\n## Older comments\n\n%s, newest first, by name, date and author; read one with evidence_read.\n\n", text.Plural(len(older), "older comment"))
-	for _, id := range older {
-		line, err := olderComment(c, id, supportName)
-		if err != nil {
-			return "", nil, err
+	if len(older) > 0 {
+		fmt.Fprintf(&b, "\n## Older comments\n\n%s, newest first, by name, date and author; read one with evidence_read.\n\n", text.Plural(len(older), "older comment"))
+		for _, id := range older {
+			line, err := olderComment(c, id, supportName)
+			if err != nil {
+				return "", nil, err
+			}
+			b.WriteString(line + "\n")
 		}
-		b.WriteString(line + "\n")
+	}
+	refs, err := readingOf(c, evidence.TypeReferenceDocument)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := writeReferencedDocs(c, &b, refs); err != nil {
+		return "", nil, err
 	}
 	return b.String(), shows, nil
 }
@@ -511,11 +517,50 @@ func olderComment(c *openCase, id, supportName string) (string, error) {
 // caseUpdate counts as showing it.
 func olderPrefix(name string) string { return "- " + name + " · comment · " }
 
+// refDocPrefix begins a pre-fetched referenced document's line in the case
+// block or a case update, which caseUpdate counts as showing it.
+func refDocPrefix(name string) string { return "- " + name + " · reference document · " }
+
+func writeReferencedDocs(c *openCase, b *strings.Builder, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	fmt.Fprintf(b, "\n## Referenced documents\n\n%s mentioned in the case, pre-fetched (page 1); read one with evidence_read. A reference is a lead to test against the case's evidence, never a match.\n\n", text.Plural(len(ids), "referenced document"))
+	for _, id := range ids {
+		line, err := referencedDocLine(c, id)
+		if err != nil {
+			return err
+		}
+		b.WriteString(line + "\n")
+	}
+	return nil
+}
+
+func referencedDocLine(c *openCase, id string) (string, error) {
+	name, err := evidenceName(c, id)
+	if err != nil {
+		return "", err
+	}
+	it, err := c.ev.Describe(id)
+	if err != nil {
+		return "", err
+	}
+	summary := it.Note
+	if summary == "" {
+		summary = it.Location
+	}
+	return fmt.Sprintf("%s%s (%d lines, %d bytes)", refDocPrefix(name), strings.ReplaceAll(summary, "\n", " "), it.Size.Lines, it.Size.Bytes), nil
+}
+
 // caseUpdate is what the case gained since its items were last shown in a
 // conversation, given its messages, and the lines it shows, or nothing.
 func caseUpdate(c *openCase, inv *Inventory, msgs []companion.Message) (string, []companion.Shown, error) {
 	fresh, err := freshItems(c, inv, msgs)
-	if err != nil || len(fresh) == 0 {
+	if err != nil {
+		return "", nil, err
+	}
+	refs, err := freshRefDocs(c, msgs)
+	if err != nil || (len(fresh) == 0 && len(refs) == 0) {
 		return "", nil, err
 	}
 	var b strings.Builder
@@ -524,7 +569,42 @@ func caseUpdate(c *openCase, inv *Inventory, msgs []companion.Message) (string, 
 	if err != nil {
 		return "", nil, err
 	}
+	if err := writeReferencedDocs(c, &b, refs); err != nil {
+		return "", nil, err
+	}
 	return b.String(), shows, nil
+}
+
+func freshRefDocs(c *openCase, msgs []companion.Message) ([]string, error) {
+	refs, err := readingOf(c, evidence.TypeReferenceDocument)
+	if err != nil || len(refs) == 0 {
+		return nil, err
+	}
+	var shown strings.Builder
+	for _, m := range msgs {
+		if m.Kind == companion.KindCase || (m.Kind == companion.KindUpdate && !strings.HasPrefix(m.Text, ledgerHeading)) {
+			shown.WriteString(m.Text)
+		}
+	}
+	var fresh []string
+	for _, id := range refs {
+		named, err := isNamed(c, id)
+		if err != nil {
+			return nil, err
+		}
+		if !named {
+			fresh = append(fresh, id)
+			continue
+		}
+		name, err := evidenceName(c, id)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.Contains(shown.String(), "\n"+refDocPrefix(name)) && !strings.Contains(shown.String(), "\n## "+name+" · ") {
+			fresh = append(fresh, id)
+		}
+	}
+	return fresh, nil
 }
 
 // freshItems are the case's current items, as caseItemsNow gives them,

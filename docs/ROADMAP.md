@@ -469,3 +469,21 @@ Delivers: User interface.
 Done when: `make check` passes; `chat.TestHelpCommand`, `TestHelpIncludesReviewerAndRunsDuringTurn` and
 `TestHelpLinesFitWidth` verify dynamic draft/model/reviewer rendering, zero model calls, availability while a turn runs,
 and terminal-width wrapping.
+
+## 30. Background case warming during artifact fetch and reference pre-fetching
+
+Status: done
+
+When `compa <case>` or `compa ask` confirms an `ArtifactFetcher.Fetch`, the engine opens the case's home store and warms
+the case in background goroutines while the fetch runs: reading comments, counting and identifying any readable
+pre-cached attachments whose modification time strictly predates the fetch (never writing to the artifact directory
+during the fetch), and, when an opening model call follows and the barred-accounts gate allows, starting the case ledger
+and pre-fetching page 1 of up to 12 referenced documents extracted by `ReferenceMatcher` adapters into
+`reference_document` evidence listed under `## Referenced documents` in the case block.
+
+Delivers: Source adapters and acquisition; Knowledge-base lookup; Case state and ledger.
+
+Done when: `make check` passes; `engine.TestWarmDuringFetch`, `TestWarmDuringFetchBarredAccountRefusesModelsAndLookups`
+and `TestWarmDuringFetchCaseStorageAdoptsHomeStore` verify concurrent fetch-time warming, pre-cached delta reuse,
+zero writes inside the artifact directory during fetch, barred-account gating, and `storage.location: case` store
+adoption.
