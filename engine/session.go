@@ -182,7 +182,7 @@ func (e *Engine) startSessionCase(ctx context.Context, id string, o SessionOptio
 					return
 				}
 				if warmSess.LedgerBlocked(wctx) == "" {
-					warmSess.setWarmedLedger(warmSess.StartLedger(wctx, nil, nil))
+					warmSess.setWarmedLedger(warmSess.StartLedger(ctx, nil, nil))
 				}
 				warmSess.warmReferences(wctx)
 			}()
@@ -193,13 +193,22 @@ func (e *Engine) startSessionCase(ctx context.Context, id string, o SessionOptio
 		})
 	}
 
+	stopWarmedSession := func() {
+		if warmSess == nil {
+			return
+		}
+		if lj := warmSess.takeWarmedLedger(); lj != nil {
+			lj.Cancel()
+			<-lj.Done()
+		}
+		_ = warmSess.Close()
+	}
+
 	fetchErr := o.Fetch(ctx, id, warm)
 	wcancel()
 	wg.Wait()
 	if fetchErr != nil {
-		if warmSess != nil {
-			_ = warmSess.Close()
-		}
+		stopWarmedSession()
 		return nil, fetchErr
 	}
 
@@ -222,19 +231,19 @@ func (e *Engine) startSessionCase(ctx context.Context, id string, o SessionOptio
 		root, rootErr, err = "", err, nil
 	}
 	if err != nil {
-		_ = warmSess.Close()
+		stopWarmedSession()
 		return nil, err
 	}
 	_, inHome, err := e.storeLocation(root, id)
 	if err != nil {
-		_ = warmSess.Close()
+		stopWarmedSession()
 		return nil, err
 	}
 	if inHome {
 		warmSess.c.root, warmSess.c.rootErr = root, rootErr
 		a, err := e.readList(ctx, warmSess.c, kase)
 		if err != nil {
-			_ = warmSess.Close()
+			stopWarmedSession()
 			return nil, err
 		}
 		warmSess.atts = a.atts
@@ -247,7 +256,7 @@ func (e *Engine) startSessionCase(ctx context.Context, id string, o SessionOptio
 	// adopt it into the case folder.
 	hadComments := warmSess.hasWarmedComments()
 	hadRefs := warmSess.copyWarmedRefs()
-	_ = warmSess.Close()
+	stopWarmedSession()
 	c, err := e.open(ctx, id, true)
 	if err != nil {
 		return nil, err

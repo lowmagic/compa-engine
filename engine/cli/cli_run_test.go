@@ -718,3 +718,35 @@ func TestIngestIntoAHeldCase(t *testing.T) {
 		t.Errorf("the chat was given %+v", taken)
 	}
 }
+
+type pendingFetcher struct {
+	*fetcher
+	why string
+}
+
+func (p *pendingFetcher) PendingFetch(_ context.Context, id string) (string, bool) {
+	if p.why == "" {
+		return "", false
+	}
+	return "case " + id + ": " + p.why, true
+}
+
+func TestPendingFetchOfferedWhenFolderIncomplete(t *testing.T) {
+	e := newEnv(t)
+	cli.AsTerminal(t, true)
+	pf := &pendingFetcher{
+		fetcher: &fetcher{ArtifactSource: localdir.New(e.cases), base: e.cases},
+		why:     "archive 0010-must-gather.tar.gz is not yet extracted",
+	}
+	var out, errb bytes.Buffer
+	o := engine.Options{Cases: stubcases.New(e.stub), Artifacts: pf, Home: e.home, Config: hostConfig}
+	if code := cli.Run(context.Background(), []string{"case", "open", "00000001"}, o, strings.NewReader("y\n"), &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if len(pf.fetched) != 1 || pf.fetched[0] != "00000001" {
+		t.Fatalf("fetched = %v, want [00000001]", pf.fetched)
+	}
+	if !strings.Contains(out.String(), "archive 0010-must-gather.tar.gz is not yet extracted") {
+		t.Fatalf("output missing pending reason:\n%s", out.String())
+	}
+}

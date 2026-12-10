@@ -679,24 +679,40 @@ func TestPrintsOutsideTheBrowser(t *testing.T) {
 	}
 }
 
-// TestBrowserSteps: /evidence with no argument opens at the last answer's
-// first citation; n steps to the next, which names no evidence and says
-// so; l goes to the list, which, filtered as the engineer types, shows
-// which answer cites each item; esc returns to the chat; navigating
-// prints nothing.
+// TestBrowserSteps: /evidence with no argument opens on the evidence
+// list with the newest item selected; enter opens it, n steps through the
+// last answer's citations (including one naming no evidence, which says
+// so), esc returns to the list, which, filtered as the engineer types,
+// shows which answer cites each item; esc on the list returns to the
+// chat; navigating prints nothing.
 func TestBrowserSteps(t *testing.T) {
 	h := start(t, session(t, "case.json"), Options{})
 	before := len(h.printed)
 	h.say("/evidence")
 	b := h.m.browser
-	if b == nil || b.open == nil || b.open.name != "e1" || b.open.cur != 1 {
-		t.Fatalf("/evidence opened %+v, want e1 at its line 2", b)
+	if b == nil || b.open != nil || len(b.all) == 0 || b.cur != 0 {
+		t.Fatalf("/evidence opened %+v, want the list with the newest evidence selected", b)
+	}
+	newest := b.all[0].name
+	if v := h.view(); !strings.Contains(v, "› "+newest+" ") {
+		t.Fatalf("/evidence list does not select newest evidence %s:\n%s", newest, v)
+	}
+	h.press("enter")
+	if b.open == nil || b.open.name != newest {
+		t.Fatalf("enter on list opened %+v, want %s", b.open, newest)
+	}
+	h.press("n")
+	if b.open == nil || b.open.name != "e1" || b.open.cur != 1 {
+		t.Fatalf("n opened %+v, want first citation e1 at line 2", b.open)
 	}
 	h.press("n")
 	if v := h.view(); !strings.Contains(v, "citation 2 of 3: e999:2 — e999:") {
 		t.Errorf("n to a citation naming no evidence:\n%s", v)
 	}
-	h.press("l")
+	h.press("esc")
+	if b.open != nil {
+		t.Fatalf("esc from item opened from the list did not return to the list: %+v", b.open)
+	}
 	h.typed("e1 ")
 	v := h.view()
 	if !strings.Contains(v, "› e1 ") || !strings.Contains(v, "cited by a1") {
