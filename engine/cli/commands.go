@@ -95,11 +95,22 @@ func (l *commandLine) fetchOfferWarm(in io.Reader, out io.Writer) func(context.C
 	}
 	return func(ctx context.Context, id string, warm func()) error {
 		_, err := l.artifacts.Root(ctx, id)
-		if !errors.Is(err, engine.ErrNoArtifacts) {
+		reason := ""
+		switch {
+		case errors.Is(err, engine.ErrNoArtifacts):
+			reason = err.Error()
+		case err == nil:
+			if pf, ok := l.artifacts.(engine.ArtifactPendingFetcher); ok {
+				if why, pending := pf.PendingFetch(ctx, id); pending {
+					reason = why
+				}
+			}
+		}
+		if reason == "" {
 			return nil
 		}
 		command := text.Safe(f.FetchCommand(id))
-		fmt.Fprintf(out, "%s\nfetch the case's artifacts with %s? [Y/n] ", text.Safe(err.Error()), command)
+		fmt.Fprintf(out, "%s\nfetch the case's artifacts with %s? [Y/n] ", text.Safe(reason), command)
 		answer, err := readLine(ctx, in)
 		if ctx.Err() != nil {
 			fmt.Fprintln(out)

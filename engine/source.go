@@ -135,6 +135,15 @@ type ArtifactFetcher interface {
 	Fetch(ctx context.Context, caseID string, in io.Reader, out io.Writer) error
 }
 
+// ArtifactPendingFetcher may be implemented beside ArtifactFetcher by a
+// source that can tell when an existing artifact directory still holds
+// incomplete downloads or unextracted archives that another Fetch run can
+// complete.
+type ArtifactPendingFetcher interface {
+	ArtifactFetcher
+	PendingFetch(ctx context.Context, caseID string) (reason string, pending bool)
+}
+
 // Attachment is one thing a case's artifacts hold, as its source reports
 // it: an attachment the case received, or, for a source that knows no
 // better, an entry in the directory.
