@@ -731,22 +731,25 @@ func (p *pendingFetcher) PendingFetch(_ context.Context, id string) (string, boo
 	return "case " + id + ": " + p.why, true
 }
 
-func TestPendingFetchOfferedWhenFolderIncomplete(t *testing.T) {
+func TestPendingFetchRunsDirectlyWhenFolderHasPendingArtifacts(t *testing.T) {
 	e := newEnv(t)
 	cli.AsTerminal(t, true)
 	pf := &pendingFetcher{
 		fetcher: &fetcher{ArtifactSource: localdir.New(e.cases), base: e.cases},
-		why:     "archive 0010-must-gather.tar.gz is not yet extracted",
+		why:     "1 new attachment available (0020-sosreport.tar.xz)",
 	}
 	var out, errb bytes.Buffer
 	o := engine.Options{Cases: stubcases.New(e.stub), Artifacts: pf, Home: e.home, Config: hostConfig}
-	if code := cli.Run(context.Background(), []string{"case", "open", "00000001"}, o, strings.NewReader("y\n"), &out, &errb); code != 0 {
+	if code := cli.Run(context.Background(), []string{"case", "open", "00000001"}, o, strings.NewReader(""), &out, &errb); code != 0 {
 		t.Fatalf("exit %d: %s", code, errb.String())
 	}
 	if len(pf.fetched) != 1 || pf.fetched[0] != "00000001" {
 		t.Fatalf("fetched = %v, want [00000001]", pf.fetched)
 	}
-	if !strings.Contains(out.String(), "archive 0010-must-gather.tar.gz is not yet extracted") {
-		t.Fatalf("output missing pending reason:\n%s", out.String())
+	if strings.Contains(out.String(), "[Y/n]") {
+		t.Fatalf("pending fetch on existing folder prompted [Y/n] instead of running Fetch directly:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "1 new attachment available (0020-sosreport.tar.xz); running fetch 00000001") {
+		t.Fatalf("output missing pending reason and direct run line:\n%s", out.String())
 	}
 }

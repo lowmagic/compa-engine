@@ -95,44 +95,49 @@ func (l *commandLine) fetchOfferWarm(in io.Reader, out io.Writer) func(context.C
 	}
 	return func(ctx context.Context, id string, warm func()) error {
 		_, err := l.artifacts.Root(ctx, id)
-		reason := ""
+		command := text.Safe(f.FetchCommand(id))
 		switch {
 		case errors.Is(err, engine.ErrNoArtifacts):
-			reason = err.Error()
-		case err == nil:
-			if pf, ok := l.artifacts.(engine.ArtifactPendingFetcher); ok {
-				if why, pending := pf.PendingFetch(ctx, id); pending {
-					reason = why
-				}
+			fmt.Fprintf(out, "%s\nfetch the case's artifacts with %s? [Y/n] ", text.Safe(err.Error()), command)
+			answer, rerr := readLine(ctx, in)
+			if ctx.Err() != nil {
+				fmt.Fprintln(out)
+				return ctx.Err()
 			}
-		}
-		if reason == "" {
-			return nil
-		}
-		command := text.Safe(f.FetchCommand(id))
-		fmt.Fprintf(out, "%s\nfetch the case's artifacts with %s? [Y/n] ", text.Safe(reason), command)
-		answer, err := readLine(ctx, in)
-		if ctx.Err() != nil {
-			fmt.Fprintln(out)
-			return ctx.Err()
-		}
-		if err != nil && answer == "" {
-			fmt.Fprintln(out)
-			return nil
-		}
-		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "", "y", "yes":
+			if rerr != nil && answer == "" {
+				fmt.Fprintln(out)
+				return nil
+			}
+			switch strings.ToLower(strings.TrimSpace(answer)) {
+			case "", "y", "yes":
+			default:
+				return nil
+			}
+		case err == nil:
+			pf, ok := l.artifacts.(engine.ArtifactPendingFetcher)
+			if !ok {
+				return nil
+			}
+			why, pending := pf.PendingFetch(ctx, id)
+			if !pending {
+				return nil
+			}
+			fmt.Fprintf(out, "%s; running %s\n", text.Safe(why), command)
 		default:
 			return nil
 		}
 		if warm != nil {
 			warm()
 		}
-		if err := f.Fetch(ctx, id, in, out); err != nil {
+		if ferr := f.Fetch(ctx, id, in, out); ferr != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			fmt.Fprintf(out, "%s failed: %s; going on without the case folder\n", command, text.Safe(err.Error()))
+			if err == nil {
+				fmt.Fprintf(out, "%s failed: %s; going on with the existing case folder\n", command, text.Safe(ferr.Error()))
+			} else {
+				fmt.Fprintf(out, "%s failed: %s; going on without the case folder\n", command, text.Safe(ferr.Error()))
+			}
 		}
 		return nil
 	}
