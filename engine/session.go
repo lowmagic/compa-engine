@@ -165,6 +165,11 @@ func (e *Engine) startSessionCase(ctx context.Context, id string, o SessionOptio
 
 	warm := func() {
 		warmOnce.Do(func() {
+			if existingRoot, rerr := e.artifacts.Root(wctx, id); rerr == nil && existingRoot != "" {
+				if _, inHome, lerr := e.storeLocation(existingRoot, id); lerr != nil || !inHome {
+					return
+				}
+			}
 			fetchStart := time.Now()
 			wc, err := e.openHomeOnly(wctx, id, kase)
 			if err != nil {
@@ -178,7 +183,8 @@ func (e *Engine) startSessionCase(ctx context.Context, id string, o SessionOptio
 					return
 				}
 				warmSess.setWarmedComments(true)
-				if !o.Call {
+				reopened, err := warmSess.HasConversation(wctx)
+				if err != nil || reopened || !o.Call {
 					return
 				}
 				if warmSess.LedgerBlocked(wctx) == "" {

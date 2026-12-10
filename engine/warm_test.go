@@ -489,3 +489,98 @@ func TestWarmDuringFetchCaseStorageAdoptsHomeStore(t *testing.T) {
 		t.Errorf("store location = %q, want %q", e.config.StoreLocation(), got)
 	}
 }
+
+func TestWarmDuringFetchSkipsModelCallsOnReopenedCase(t *testing.T) {
+	home := t.TempDir()
+	artRoot, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kase := companionCase
+	cases := &countingCases{
+		kase: kase,
+		comments: []Comment{
+			{ID: "c1", Author: Party{ID: "u1", Name: "Alice"}, AuthorKind: AuthorCustomer, Visibility: VisibilityPublic, Created: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC), Body: "First comment."},
+		},
+	}
+	arts := &stagedArtifacts{
+		root: artRoot,
+		atts: []Attachment{{Name: "0010-logs", Dir: "0010-logs", State: AttachmentExtracted}},
+	}
+	if err := os.MkdirAll(filepath.Join(artRoot, "0010-logs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgYAML := "apiVersion: compa.lowmag.cc/config/v1alpha1\nkind: Config\n" +
+		"reasoning:\n  maxEgressClass: local_only\n  models:\n    fixture-model: {provider: fixture, model: fixture-model}\n  profiles:\n    companion: {model: fixture-model}\n    ledger: {model: fixture-model}\n"
+	e, err := New(Options{
+		Cases:     cases,
+		Artifacts: arts,
+		Home:      home,
+		Config:    []byte(cfgYAML),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	read := updating(reader)
+	f := modelfixture.New()
+	f.Respond = func(ctx context.Context, r model.Request) (*modelfixture.Answer, error) {
+		calls.Add(1)
+		if isLedgerCall(r) {
+			return read(ctx, r)
+		}
+		return &modelfixture.Answer{Pieces: []string{"Initial orientation.\n"}}, nil
+	}
+	e.models = map[string]model.Provider{"fixture": f}
+
+	// Initial session creates a stored conversation.
+	s1, err := e.StartSession(t.Context(), kase.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.Prepare(t.Context(), PrepareOptions{Call: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.Orient(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Add a new comment and a new attachment to simulate reopening a case that
+	// runs Fetch to sync newly uploaded attachments.
+	cases.comments = append(cases.comments, Comment{
+		ID: "c2", Author: Party{ID: "u1", Name: "Alice"}, AuthorKind: AuthorCustomer,
+		Visibility: VisibilityPublic, Created: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC),
+		Body: "Uploaded a new archive.",
+	})
+	callsBeforeReopen := calls.Load()
+
+	s2, err := e.StartSessionWith(t.Context(), kase.ID, SessionOptions{
+		Call: true,
+		Fetch: func(_ context.Context, _ string, warm func()) error {
+			warm()
+			if err := os.MkdirAll(filepath.Join(artRoot, "0020-new-logs"), 0o700); err != nil {
+				return err
+			}
+			arts.mu.Lock()
+			arts.atts = append(arts.atts, Attachment{Name: "0020-new-logs", Dir: "0020-new-logs", State: AttachmentExtracted})
+			arts.mu.Unlock()
+			time.Sleep(30 * time.Millisecond)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+
+	if got := calls.Load() - callsBeforeReopen; got != 0 {
+		t.Fatalf("reopening with Fetch made %d model calls during warm, want 0", got)
+	}
+	if len(s2.atts) != 2 {
+		t.Fatalf("reopened session has %d attachments, want 2: %+v", len(s2.atts), s2.atts)
+	}
+}

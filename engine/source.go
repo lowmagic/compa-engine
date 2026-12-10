@@ -136,9 +136,9 @@ type ArtifactFetcher interface {
 }
 
 // ArtifactPendingFetcher may be implemented beside ArtifactFetcher by a
-// source that can tell when an existing artifact directory still holds
-// incomplete downloads or unextracted archives that another Fetch run can
-// complete.
+// source that can tell when an existing artifact directory has newly arrived
+// remote attachments, incomplete downloads, or unextracted archives that a
+// Fetch run should sync and unpack when reopening the case.
 type ArtifactPendingFetcher interface {
 	ArtifactFetcher
 	PendingFetch(ctx context.Context, caseID string) (reason string, pending bool)
