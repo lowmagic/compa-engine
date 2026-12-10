@@ -187,7 +187,7 @@ func (m *model) newBrowser() (*browser, error) {
 }
 
 // openEvidence opens the browser: at an item and its lines, or, with
-// none named, at the last answer's first citation, or on the list.
+// none named, on the evidence list with the newest item selected.
 func (m *model) openEvidence(arg string) {
 	var name string
 	var from, to int
@@ -206,14 +206,11 @@ func (m *model) openEvidence(arg string) {
 		m.print(errorLine(err.Error()))
 		return
 	}
-	switch {
-	case name != "":
+	if name != "" {
 		if err := b.show(m.s, name, from, to); err != nil {
 			m.print(errorLine(err.Error()))
 			return
 		}
-	case len(b.cites) > 0:
-		b.step(m.s, 1)
 	}
 	m.pending = b
 }

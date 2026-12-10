@@ -72,10 +72,15 @@ func TestReopenRestoresEvidenceNavigation(t *testing.T) {
 	start(t, s, Options{})
 	h := start(t, s, Options{NoOpen: true})
 	h.say("/evidence")
-	if b := h.m.browser; b == nil || b.open == nil || b.open.name != "e1" || b.open.cur != 1 {
-		t.Fatalf("reopened /evidence did not use the restored answer's first citation:\n%s", h.view())
+	b := h.m.browser
+	if b == nil || b.open != nil || len(b.all) == 0 || b.cur != 0 {
+		t.Fatalf("reopened /evidence did not open on the list with newest evidence selected:\n%s", h.view())
 	}
-	h.press("esc")
+	h.press("enter", "n")
+	if b.open == nil || b.open.name != "e1" || b.open.cur != 1 {
+		t.Fatalf("reopened /evidence did not restore the last answer's first citation on n:\n%s", h.view())
+	}
+	h.press("esc", "esc")
 	h.settle()
 	mark := len(h.printed)
 	h.press("ctrl+o")
