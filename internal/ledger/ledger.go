@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lowmagic/compa-engine/internal/schema"
 )
@@ -49,6 +51,15 @@ const (
 	NoneAutomated  = "automated"
 	NoneRepeat     = "repeat"
 	NoneNothingNew = "nothing_new"
+)
+
+// Free-text field bounds matching api/ledger/v1alpha2/update.schema.json.
+const (
+	maxTextLen       = 1000
+	maxDueLen        = 200
+	maxAttachmentLen = 500
+	maxNoteLen       = 600
+	maxNotesItemLen  = 1000
 )
 
 // Update is one ledger call's answer: new items, changes to items the
@@ -147,17 +158,21 @@ type Context struct {
 
 // Validate checks a ledger_update call's arguments: against the schema,
 // whole, or the update is refused with why; then each element against the
-// request and the ledger. An item cites a comment the request gave; a
-// status settles or supersedes only as its kind allows, citing a given
-// comment written after the item's own; a change names a held item not
-// settled yet, or withdraws one by an edited version of its own comment.
-// An element failing is dropped with its reason, the rest kept; comments
+// request and the ledger. Overlong free-text fields (item text, due,
+// attachment, change note, notes) are clamped to the schema's bounds
+// before validation so an off-by-a-few-characters summary does not discard
+// a whole batch. An item cites a comment the request gave; a status
+// settles or supersedes only as its kind allows, citing a given comment
+// written after the item's own; a change names a held item not settled
+// yet, or withdraws one by an edited version of its own comment. An
+// element failing is dropped with its reason, the rest kept; comments
 // come back as evidence IDs.
 func Validate(vc Context, args map[string]any) (Update, []Rejected, error) {
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return Update{}, nil, fmt.Errorf("the arguments: %w", err)
 	}
+	raw = clampUpdateJSON(raw)
 	if err := schema.ValidateJSON(schema.LedgerUpdate, raw); err != nil {
 		return Update{}, nil, err
 	}
@@ -283,4 +298,88 @@ func Validate(vc Context, args map[string]any) (Update, []Rejected, error) {
 	}
 	u.Items, u.Updates, u.None = items, changes, nones
 	return u, dropped, nil
+}
+
+// clampUpdateJSON clamps overlong free-text fields in a marshaled
+// ledger_update object to the schema's maxLength bounds without mutating
+// the caller's map. Malformed shapes are left untouched for schema
+// validation to report.
+func clampUpdateJSON(raw []byte) []byte {
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return raw
+	}
+	changed := false
+	clampField := func(m map[string]any, key string, limit int) {
+		if s, ok := m[key].(string); ok {
+			if c := clampText(s, limit); c != s {
+				m[key] = c
+				changed = true
+			}
+		}
+	}
+	if items, ok := doc["items"].([]any); ok {
+		for _, el := range items {
+			if m, ok := el.(map[string]any); ok {
+				clampField(m, "text", maxTextLen)
+				clampField(m, "due", maxDueLen)
+				clampField(m, "attachment", maxAttachmentLen)
+			}
+		}
+	}
+	if updates, ok := doc["updates"].([]any); ok {
+		for _, el := range updates {
+			if m, ok := el.(map[string]any); ok {
+				clampField(m, "note", maxNoteLen)
+			}
+		}
+	}
+	if notes, ok := doc["notes"].([]any); ok {
+		for i, el := range notes {
+			if s, ok := el.(string); ok {
+				if c := clampText(s, maxNotesItemLen); c != s {
+					notes[i] = c
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// clampText keeps s within max Unicode code points. When s exceeds max, it
+// first collapses whitespace and then truncates with an ellipsis, preferring
+// a word boundary in the second half of the limit.
+func clampText(s string, max int) string {
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max <= 1 {
+		return string(r[:max])
+	}
+	cut := -1
+	for i := max - 1; i > max/2; i-- {
+		if r[i] == ' ' {
+			cut = i
+			break
+		}
+	}
+	if cut > 0 {
+		if prefix := strings.TrimRight(string(r[:cut]), " ,;:-"); prefix != "" {
+			return prefix + "…"
+		}
+	}
+	return string(r[:max-1]) + "…"
 }
