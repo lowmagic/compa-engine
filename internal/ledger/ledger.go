@@ -354,23 +354,26 @@ func clampUpdateJSON(raw []byte) []byte {
 	return out
 }
 
-// clampText keeps s within max Unicode code points. When s exceeds max, it
+// clampText keeps s within limit Unicode code points. When s exceeds limit, it
 // first collapses whitespace and then truncates with an ellipsis, preferring
 // a word boundary in the second half of the limit.
-func clampText(s string, max int) string {
-	if utf8.RuneCountInString(s) <= max {
+func clampText(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= limit {
 		return s
 	}
 	s = strings.Join(strings.Fields(s), " ")
 	r := []rune(s)
-	if len(r) <= max {
+	if len(r) <= limit {
 		return s
 	}
-	if max <= 1 {
-		return string(r[:max])
+	if limit == 1 {
+		return string(r[:1])
 	}
 	cut := -1
-	for i := max - 1; i > max/2; i-- {
+	for i := limit - 1; i > limit/2; i-- {
 		if r[i] == ' ' {
 			cut = i
 			break
@@ -381,5 +384,5 @@ func clampText(s string, max int) string {
 			return prefix + "…"
 		}
 	}
-	return string(r[:max-1]) + "…"
+	return string(r[:limit-1]) + "…"
 }

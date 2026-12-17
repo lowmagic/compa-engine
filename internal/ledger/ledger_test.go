@@ -145,9 +145,10 @@ func TestValidateClampsOverlongText(t *testing.T) {
 	longNote := strings.Repeat("reason ", 90)
 	longNotesItem := strings.Repeat("detail ", 150)
 
+	firstItem := map[string]any{"kind": "reports", "who": "customer", "text": longText, "comment": "e1", "status": "none"}
 	in := map[string]any{
 		"items": []any{
-			map[string]any{"kind": "reports", "who": "customer", "text": longText, "comment": "e1", "status": "none"},
+			firstItem,
 			map[string]any{"kind": "reports", "who": "customer", "text": spacedText, "comment": "e1", "status": "none"},
 			map[string]any{"kind": "commits", "who": "support", "text": longToken, "comment": "e1", "due": longDue, "status": "pending"},
 			map[string]any{"kind": "provides", "who": "customer", "text": "Capture.", "comment": "e1", "attachment": longAttachment, "status": "none"},
@@ -187,7 +188,7 @@ func TestValidateClampsOverlongText(t *testing.T) {
 		t.Errorf("notes[0] len=%d note=%q", got, u.Notes[0])
 	}
 	// Caller's args map must not be mutated.
-	if in["items"].([]any)[0].(map[string]any)["text"] != longText {
+	if firstItem["text"] != longText {
 		t.Error("Validate mutated caller's args map")
 	}
 }
