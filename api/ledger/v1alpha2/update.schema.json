@@ -15,7 +15,7 @@
       "maxItems": 100,
       "items": {"$ref": "#/$defs/none"}
     },
-    "notes": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 500}}
+    "notes": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 1000}}
   },
   "$defs": {
     "comment": {"description": "A comment by the name the request gave it, such as e12.", "type": "string", "minLength": 1, "maxLength": 128},
@@ -27,10 +27,10 @@
       "properties": {
         "kind": {"enum": ["asks", "commits", "reports", "provides"]},
         "who": {"enum": ["customer", "support"]},
-        "text": {"type": "string", "minLength": 1, "maxLength": 300},
+        "text": {"type": "string", "minLength": 1, "maxLength": 1000},
         "comment": {"$ref": "#/$defs/comment"},
-        "due": {"description": "For a commitment, when it was promised by, as the comment says it.", "type": "string", "maxLength": 100},
-        "attachment": {"description": "For what was provided, the attachment as the comment names it.", "type": "string", "maxLength": 300},
+        "due": {"description": "For a commitment, when it was promised by, as the comment says it.", "type": "string", "maxLength": 200},
+        "attachment": {"description": "For what was provided, the attachment as the comment names it.", "type": "string", "maxLength": 500},
         "status": {
           "description": "An ask open, or answered or ruled out by a later comment among those given; a commitment pending, or done or dropped by one; what was provided none, or superseded by one; a report none. A settled or superseded status names that later comment in because.",
           "enum": ["open", "answered", "ruled_out", "pending", "done", "dropped", "superseded", "none"]
@@ -57,7 +57,7 @@
         "item": {"type": "string", "pattern": "^l[1-9][0-9]*$"},
         "status": {"enum": ["answered", "ruled_out", "done", "dropped", "superseded", "withdrawn"]},
         "because": {"$ref": "#/$defs/comment"},
-        "note": {"type": "string", "maxLength": 300}
+        "note": {"type": "string", "maxLength": 600}
       }
     }
   }

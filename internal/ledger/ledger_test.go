@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -130,6 +131,65 @@ func TestValidateRejectsUnknownWho(t *testing.T) {
 	_, _, err := ledger.Validate(vc(), args(t, `{"items": [{"kind": "asks", "who": "nobody", "text": "Send logs.", "comment": "e1", "status": "open"}], "updates": []}`))
 	if err == nil || !strings.Contains(err.Error(), "/items/0/who") {
 		t.Fatalf("want schema rejection of a who that is no side, got %v", err)
+	}
+}
+
+// Overlong free-text fields are clamped to the schema's bounds rather than
+// refusing the whole batch, without mutating the caller's arguments.
+func TestValidateClampsOverlongText(t *testing.T) {
+	longText := strings.Repeat("word ", 201) // 1005 runes
+	spacedText := "  " + strings.Repeat("a", 998) + "   "
+	longToken := strings.Repeat("é", 1001)
+	longDue := strings.Repeat("tomorrow ", 25) // 225 runes
+	longAttachment := strings.Repeat("must-gather-", 45) + ".tar.gz"
+	longNote := strings.Repeat("reason ", 90)
+	longNotesItem := strings.Repeat("detail ", 150)
+
+	firstItem := map[string]any{"kind": "reports", "who": "customer", "text": longText, "comment": "e1", "status": "none"}
+	in := map[string]any{
+		"items": []any{
+			firstItem,
+			map[string]any{"kind": "reports", "who": "customer", "text": spacedText, "comment": "e1", "status": "none"},
+			map[string]any{"kind": "commits", "who": "support", "text": longToken, "comment": "e1", "due": longDue, "status": "pending"},
+			map[string]any{"kind": "provides", "who": "customer", "text": "Capture.", "comment": "e1", "attachment": longAttachment, "status": "none"},
+		},
+		"updates": []any{
+			map[string]any{"item": "l1", "status": "answered", "because": "e1", "note": longNote},
+		},
+		"notes": []any{longNotesItem},
+	}
+
+	u, dropped, err := ledger.Validate(vc(), in)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(dropped) != 0 {
+		t.Fatalf("unexpected dropped: %v", dropped)
+	}
+	if got := utf8.RuneCountInString(u.Items[0].Text); got > 1000 || !strings.HasSuffix(u.Items[0].Text, "…") {
+		t.Errorf("items[0].Text len=%d text=%q", got, u.Items[0].Text)
+	}
+	if u.Items[1].Text != strings.Repeat("a", 998) {
+		t.Errorf("items[1].Text = %q, want whitespace-collapsed without truncation", u.Items[1].Text)
+	}
+	if got := utf8.RuneCountInString(u.Items[2].Text); got != 1000 || !strings.HasSuffix(u.Items[2].Text, "…") {
+		t.Errorf("items[2].Text len=%d text=%q", got, u.Items[2].Text)
+	}
+	if got := utf8.RuneCountInString(u.Items[2].Due); got > 200 || !strings.HasSuffix(u.Items[2].Due, "…") {
+		t.Errorf("items[2].Due len=%d due=%q", got, u.Items[2].Due)
+	}
+	if got := utf8.RuneCountInString(u.Items[3].Attachment); got > 500 || !strings.HasSuffix(u.Items[3].Attachment, "…") {
+		t.Errorf("items[3].Attachment len=%d attachment=%q", got, u.Items[3].Attachment)
+	}
+	if got := utf8.RuneCountInString(u.Updates[0].Note); got > 600 || !strings.HasSuffix(u.Updates[0].Note, "…") {
+		t.Errorf("updates[0].Note len=%d note=%q", got, u.Updates[0].Note)
+	}
+	if got := utf8.RuneCountInString(u.Notes[0]); got > 1000 || !strings.HasSuffix(u.Notes[0], "…") {
+		t.Errorf("notes[0] len=%d note=%q", got, u.Notes[0])
+	}
+	// Caller's args map must not be mutated.
+	if firstItem["text"] != longText {
+		t.Error("Validate mutated caller's args map")
 	}
 }
 
