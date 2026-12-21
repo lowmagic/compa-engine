@@ -38,6 +38,17 @@ One conversation per case, or per troubleshooting chat, owned by the engine, sto
 (`docs/ARCHITECTURE.md`), and sent whole on every call. A conversation is the model's context, not the case's record:
 the record is the evidence the tools stored and the messages as they were said.
 
+```mermaid
+flowchart TD
+    Ask["Append the engineer's question"] --> Gate{"Do policy and redaction checks pass?"}
+    Gate -->|No| Stop["Refuse the call"]
+    Gate -->|Yes| Call["Send the conversation to the model"]
+    Call -->|Tool request| Tool["Validate the request and run permitted tools"]
+    Tool --> Append["Append tool results to the conversation"]
+    Append --> Gate
+    Call -->|Answer| Check["Run answer checks"]
+```
+
 **Order.** Everything a provider sees is append-only after a fixed prefix:
 
 1. **System**: the companion prompt, the expert index (`docs/EXPERT_API.md`), the house style and intentions for
@@ -323,6 +334,16 @@ evidence the conversation saw. These and the flagged citations are counted in on
 in the browser's checks tab (§Answer checks).
 
 ## Answer checks
+
+```mermaid
+flowchart TD
+    Check["Check citations and claims against evidence"] --> Editor{"Editor configured?"}
+    Editor -->|Yes| Edit["Editor checks the answer against cited items"]
+    Edit -->|Correction or revision| Show["Display the answer and findings"]
+    Edit -->|Unchanged or unchecked| Show
+    Editor -->|No| Show
+    Show -->|Optional /review with a reviewer configured| Review["Show a second opinion alongside the answer"]
+```
 
 The checks run without a model, on the text of every answer, live and
 reopened; then, where a deployment names an `editor` profile, the editor, before the answer is printed; and on the

@@ -94,6 +94,16 @@ They reach any of the case's evidence except what the engineer has left out of w
 
 ## Results
 
+```mermaid
+flowchart TD
+    Run["Run a collection in the sandbox"] --> Store["Store the output and how it was collected"]
+    Store --> Return["Return the evidence ID, size and excerpt"]
+    Return --> Need{"Does the model need more lines?"}
+    Need -->|Yes| Read["Read a range by ID with evidence_read"]
+    Read --> Need
+    Need -->|No| Cite["Cite the evidence ID and lines in the answer"]
+```
+
 Each collection is stored as evidence with:
 
 - what ran: the test ID, version and parameters, and the package that defines the test — the expert, or for a catalog tool the catalog and its version, never the expert that asked, so one tool run with the same parameters for two experts is one piece of evidence; or the exact argv or pipeline;
