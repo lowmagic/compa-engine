@@ -34,7 +34,7 @@ func TestCaptureKinds(t *testing.T) {
 	if !got["must-gather"] || got["sosreport"] {
 		t.Errorf("kinds %v", got)
 	}
-	if got := captureKinds(layout(t, ".compa/sos_commands", ".hidden/sos_commands"), gatherKinds); len(got) != 0 {
+	if got := captureKinds(layout(t, ".compa/sos_commands", ".compa-alice/sos_commands", ".hidden/sos_commands"), gatherKinds); len(got) != 0 {
 		t.Errorf("kinds in the store or hidden: %v", got)
 	}
 	if got := captureKinds(layout(t, "a/b/c/d/e/f/sos_commands"), gatherKinds); got["sosreport"] {

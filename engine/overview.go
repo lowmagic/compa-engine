@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -125,12 +126,10 @@ func (w *walker) dir(name string, t *tally) error {
 // excluded reports whether an attachment lies in an entry collection never
 // reads: the store, or one the deployment names.
 func (e *Engine) excluded(a Attachment) bool {
-	names := append([]string{store.DirName}, e.config.Collection.Exclude...)
-	for _, n := range names {
-		for _, p := range []string{a.Name, a.Path, a.Dir} {
-			if top, _, _ := strings.Cut(p, "/"); top == n {
-				return true
-			}
+	for _, p := range []string{a.Name, a.Path, a.Dir} {
+		top, _, _ := strings.Cut(p, "/")
+		if store.IsStoreDir(top) || slices.Contains(e.config.Collection.Exclude, top) {
+			return true
 		}
 	}
 	return false

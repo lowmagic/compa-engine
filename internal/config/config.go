@@ -123,8 +123,9 @@ const (
 	// StoreLocationHome keeps each case's store under the engineer's home
 	// directory (~/.compa/cases/<case>), the default.
 	StoreLocationHome = "home"
-	// StoreLocationCase keeps each case's store in the case folder's .compa
-	// directory, falling back to home where there is no case folder.
+	// StoreLocationCase keeps each case's store in the case folder's
+	// .compa-<login> directory, falling back to home where there is no case
+	// folder.
 	StoreLocationCase = "case"
 )
 

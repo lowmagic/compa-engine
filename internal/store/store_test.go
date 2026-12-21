@@ -32,15 +32,46 @@ func mustOpen(t *testing.T, dir, caseID string, o Options) *Store {
 }
 
 func TestLocation(t *testing.T) {
-	if dir, inHome, err := Location("/cases/0420", "/home/e", "0420"); err != nil || inHome || dir != "/cases/0420/.compa" {
+	if dir, inHome, err := Location("/cases/0420", "/home/e", "0420", "alice"); err != nil || inHome || dir != "/cases/0420/.compa-alice" {
 		t.Errorf("case folder: %s %v %v", dir, inHome, err)
 	}
-	if dir, inHome, err := Location("", "/home/e", "0420"); err != nil || !inHome || dir != "/home/e/.compa/cases/0420" {
+	if dir, inHome, err := Location("/cases/0420", "/home/e", "0420", ""); err != nil || inHome || dir != "/cases/0420/.compa" {
+		t.Errorf("case folder without a login: %s %v %v", dir, inHome, err)
+	}
+	if dir, inHome, err := Location("", "/home/e", "0420", "alice"); err != nil || !inHome || dir != "/home/e/.compa/cases/0420" {
 		t.Errorf("home: %s %v %v", dir, inHome, err)
 	}
 	for _, id := range []string{"", "..", "../x", "a/b", ".hidden"} {
-		if _, _, err := Location("", "/home/e", id); err == nil {
+		if _, _, err := Location("", "/home/e", id, "alice"); err == nil {
 			t.Errorf("case ID %q must not name a directory", id)
+		}
+	}
+}
+
+func TestCaseDirName(t *testing.T) {
+	for login, want := range map[string]string{
+		"alice":    ".compa-alice",
+		"a.b-c_1":  ".compa-a.b-c_1",
+		"":         DirName,
+		"../bob":   DirName,
+		"a/b":      DirName,
+		"a\\b":     DirName,
+		"-leading": DirName,
+	} {
+		if got := CaseDirName(login); got != want {
+			t.Errorf("CaseDirName(%q) = %q, want %q", login, got, want)
+		}
+	}
+	for name, want := range map[string]bool{
+		".compa":        true,
+		".compa-alice":  true,
+		".compafoo":     false,
+		"compa-alice":   false,
+		"data/.compa":   false,
+		".compa-alice2": true,
+	} {
+		if got := IsStoreDir(name); got != want {
+			t.Errorf("IsStoreDir(%q) = %v, want %v", name, got, want)
 		}
 	}
 }
@@ -497,7 +528,7 @@ func TestMigration45MarksExposureUnknown(t *testing.T) {
 func TestSweep(t *testing.T) {
 	home := t.TempDir()
 	at := func(caseID string, used time.Time) string {
-		dir, _, _ := Location("", home, caseID)
+		dir, _, _ := Location("", home, caseID, "")
 		mustOpen(t, dir, caseID, clock(&used)).Close()
 		return dir
 	}
@@ -538,7 +569,7 @@ func TestSweepMaxSessionsAndChats(t *testing.T) {
 	home := t.TempDir()
 	addCase := func(id string, age time.Duration) string {
 		t.Helper()
-		dir, _, err := Location("", home, id)
+		dir, _, err := Location("", home, id, "")
 		if err != nil {
 			t.Fatal(err)
 		}

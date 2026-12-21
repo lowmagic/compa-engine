@@ -5,9 +5,10 @@
 // process, or a second open in this one, and says who holds it. The store
 // is its maker's alone, its directory readable by no one else.
 //
-// A store lives in the case folder's .compa directory, or, where there is no
-// case folder, under the engineer's home directory, where Sweep removes it
-// once it has gone unused for the retention period (docs/SPEC.md §2).
+// A store lives in the case folder's .compa-<login> directory, or, where
+// there is no case folder, under the engineer's home directory, where Sweep
+// removes it once it has gone unused for the retention period
+// (docs/SPEC.md §2).
 package store
 
 import (
@@ -18,7 +19,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -27,10 +27,24 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/lowmagic/compa-engine/internal/casedir"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )
 
-const DirName = ".compa"
+// DirName is the store's directory name under the engineer's home
+// directory (.compa) and the unsuffixed fallback inside a case folder.
+const DirName = casedir.DirName
+
+// CaseDirName is the store directory's name inside a case folder:
+// .compa-<login>. See casedir.Name.
+func CaseDirName(login string) string { return casedir.Name(login) }
+
+// IsStoreDir reports whether name is a case store's directory name, the
+// unsuffixed DirName or one with a login suffix. See casedir.IsStoreDir.
+func IsStoreDir(name string) bool { return casedir.IsStoreDir(name) }
+
+// LoginName is the host login name, the engineer's identity on the host.
+func LoginName() string { return casedir.LoginName() }
 
 // DefaultMaxBlobBytes bounds one blob, before compression.
 const DefaultMaxBlobBytes = 1 << 30
@@ -64,12 +78,13 @@ type Store struct {
 
 var caseIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// Location is where a case's store lives: the case folder's .compa directory,
-// or, with no case folder, a directory for the case under the engineer's
-// home directory, which Sweep may remove. inHome reports the second.
-func Location(caseDir, home, caseID string) (dir string, inHome bool, err error) {
+// Location is where a case's store lives: the case folder's .compa-<login>
+// directory, or, with no case folder, a directory for the case under the
+// engineer's home directory, which Sweep may remove. inHome reports the
+// second.
+func Location(caseDir, home, caseID, login string) (dir string, inHome bool, err error) {
 	if caseDir != "" {
-		return filepath.Join(caseDir, DirName), false, nil
+		return filepath.Join(caseDir, CaseDirName(login)), false, nil
 	}
 	if !caseIDPattern.MatchString(caseID) {
 		return "", false, fmt.Errorf("store: case ID %q cannot name a directory", caseID)
@@ -179,10 +194,7 @@ func holder() string {
 	if len(os.Args) > 1 {
 		cmd += " " + strings.Join(os.Args[1:min(len(os.Args), 3)], " ")
 	}
-	who := os.Getenv("USER")
-	if u, err := user.Current(); err == nil {
-		who = u.Username
-	}
+	who := LoginName()
 	host, _ := os.Hostname()
 	return fmt.Sprintf("%s (pid %d), %s on %s, since %s", cmd, os.Getpid(), who, host, time.Now().UTC().Format(time.RFC3339))
 }

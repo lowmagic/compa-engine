@@ -150,7 +150,7 @@ func (e *Engine) cleanArtifactRel(raw string) (string, error) {
 		return "", fmt.Errorf("%q escapes the artifact root", raw)
 	}
 	top, _, _ := strings.Cut(clean, "/")
-	if top == store.DirName || slices.Contains(e.config.Collection.Exclude, top) {
+	if store.IsStoreDir(top) || slices.Contains(e.config.Collection.Exclude, top) {
 		return "", fmt.Errorf("%q lies in an excluded directory", raw)
 	}
 	for _, cred := range e.credentialFiles {

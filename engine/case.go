@@ -67,20 +67,21 @@ var errNotOpened = errors.New("has not been opened")
 
 // storeLocation resolves where a case's store lives according to
 // storage.location: under the engineer's home directory by default (home),
-// or in the case folder's .compa directory when configured (case, falling
-// back to home where there is no case folder).
+// or in the case folder's .compa-<login> directory when configured (case,
+// falling back to home where there is no case folder).
 func (e *Engine) storeLocation(root, id string) (dir string, inHome bool, err error) {
 	if e.config.StoreLocation() == config.StoreLocationCase {
-		return store.Location(root, e.home, id)
+		return store.Location(root, e.home, id, store.LoginName())
 	}
-	return store.Location("", e.home, id)
+	return store.Location("", e.home, id, "")
 }
 
 // open resolves where a case's store lives and opens it. By default the store
 // goes under the engineer's home directory (~/.compa/cases/<id>), keeping
 // shared case folders untouched; with storage.location set to case, it goes
-// in the case folder's .compa directory when one exists. With create false, a
-// case with no store yet is errNotOpened.
+// in the case folder's .compa-<login> directory when one exists, so engineers
+// sharing the folder do not meet on one store. With create false, a case with
+// no store yet is errNotOpened.
 func (e *Engine) open(ctx context.Context, id string, create bool) (*openCase, error) {
 	root, err := e.artifacts.Root(ctx, id)
 	var rootErr error
@@ -120,7 +121,7 @@ func (e *Engine) open(ctx context.Context, id string, create bool) (*openCase, e
 // the folder already holds a store, the two are not merged: the home one
 // is kept from the sweep while the case is opened, and the engineer told.
 func (e *Engine) adoptHomeStore(id, dir string) ([]string, error) {
-	home, _, err := store.Location("", e.home, id)
+	home, _, err := store.Location("", e.home, id, "")
 	if err != nil {
 		return nil, nil
 	}

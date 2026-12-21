@@ -17,9 +17,6 @@ import (
 // host puts it, in the case folder that is also the artifact root, and
 // tries to read it with every primitive and with allowlisted commands.
 func TestStoreHiddenFromCollection(t *testing.T) {
-	if store.DirName != collect.StoreDir {
-		t.Fatalf("the store lives in %s but collection excludes %s", store.DirName, collect.StoreDir)
-	}
 	// By its real path, as the engine gives the runner an artifact root.
 	caseFolder, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -29,9 +26,12 @@ func TestStoreHiddenFromCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(caseFolder, "0010-must-gather", "x.log"), []byte("2026-10-01T00:00:00Z ok\n"), 0o600)
-	dir, _, err := store.Location(caseFolder, t.TempDir(), "00000001")
+	dir, _, err := store.Location(caseFolder, t.TempDir(), "00000001", "alice")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if filepath.Dir(dir) != caseFolder || filepath.Base(dir) != store.CaseDirName("alice") {
+		t.Fatalf("the case store is at %s, not in the case folder as %s", dir, store.CaseDirName("alice"))
 	}
 	s, err := store.Open(dir, "00000001", store.Options{})
 	if err != nil {
@@ -39,6 +39,14 @@ func TestStoreHiddenFromCollection(t *testing.T) {
 	}
 	defer s.Close()
 	if _, err := s.PutBlob([]byte("STORE-MARKER")); err != nil {
+		t.Fatal(err)
+	}
+	// Another engineer's store in the same shared folder is hidden too.
+	other := filepath.Join(caseFolder, store.CaseDirName("bob"))
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "case.db"), []byte("STORE-MARKER"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// What a read of the database would show: its header and the case ID
@@ -55,10 +63,13 @@ func TestStoreHiddenFromCollection(t *testing.T) {
 	p := func(name string, params map[string]any) expert.Stage {
 		return expert.Stage{Primitive: name, Params: params}
 	}
-	db := ".compa/case.db"
+	name := store.CaseDirName("alice")
+	db := name + "/case.db"
+	otherDB := store.CaseDirName("bob") + "/case.db"
 	for _, st := range []expert.Stage{
 		p("read", map[string]any{"path": db}),
-		p("find", map[string]any{"path": ".compa"}),
+		p("read", map[string]any{"path": otherDB}),
+		p("find", map[string]any{"path": name}),
 		p("grep", map[string]any{"pattern": "case_id", "path": db}),
 		p("jq", map[string]any{"filter": ".", "path": db}),
 		p("yq", map[string]any{"filter": ".", "path": db}),
@@ -79,7 +90,7 @@ func TestStoreHiddenFromCollection(t *testing.T) {
 		{p("find", map[string]any{"type": "any"}), p("aggregate", map[string]any{"op": "unique"})},
 	} {
 		rec := run(stages...)
-		if rec.Status != collect.StatusOK || leaked(rec.Output) || strings.Contains(string(rec.Output), ".compa") {
+		if rec.Status != collect.StatusOK || leaked(rec.Output) || strings.Contains(string(rec.Output), store.DirName) {
 			t.Errorf("%s: status %s %s, output %q", stages[0].Primitive, rec.Status, rec.Reason, rec.Output)
 		}
 	}
@@ -99,7 +110,8 @@ func TestStoreHiddenFromCollection(t *testing.T) {
 	abs, _ := filepath.Abs(caseFolder)
 	for _, a := range [][]string{
 		{"cat", filepath.Join(abs, db)},
-		{"ls", "-a", filepath.Join(abs, ".compa")},
+		{"ls", "-a", filepath.Join(abs, name)},
+		{"cat", filepath.Join(abs, otherDB)},
 		{"grep", "-r", "-a", "case_id", abs},
 	} {
 		if rec := run(expert.Stage{Argv: a}); leaked(rec.Output) {

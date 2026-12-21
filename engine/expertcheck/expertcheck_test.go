@@ -49,6 +49,7 @@ func TestRunRefusals(t *testing.T) {
 	root := t.TempDir()
 	for name, body := range map[string]string{
 		".compa/hidden.txt":                          "HIDDEN-MARKER\n",
+		".compa-alice/hidden.txt":                    "HIDDEN-MARKER\n",
 		"x/auth/kubeconfig":                          "CRED-MARKER\n",
 		"cluster-scoped-resources/core/nodes/n.yaml": "kind: Node\n",
 	} {
@@ -58,7 +59,7 @@ func TestRunRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for link, target := range map[string]string{"alias": ".compa/hidden.txt", "kc": "x/auth/kubeconfig"} {
+	for link, target := range map[string]string{"alias": ".compa/hidden.txt", "alias2": ".compa-alice/hidden.txt", "kc": "x/auth/kubeconfig"} {
 		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
 			t.Fatal(err)
 		}
@@ -79,9 +80,11 @@ func TestRunRefusals(t *testing.T) {
 	}
 	pkgs.CredentialFiles = []string{".openshift_install_state.json", "kubeadmin-password", "auth/kubeconfig"}
 	for file, why := range map[string]string{
-		"alias":             "excluded from collection",
-		"x/auth/kubeconfig": "holds only credentials",
-		"kc":                "holds only credentials",
+		"alias":                   "excluded from collection",
+		"alias2":                  "excluded from collection",
+		".compa-alice/hidden.txt": "excluded from collection",
+		"x/auth/kubeconfig":       "holds only credentials",
+		"kc":                      "holds only credentials",
 	} {
 		got := pkgs.Run(context.Background(), root, "probe.files.head", map[string]any{"file": file})
 		if got.Status == "ok" || !strings.Contains(got.Reason, why) || strings.Contains(got.Output, "MARKER") {

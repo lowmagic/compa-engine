@@ -104,7 +104,7 @@ func (e *cliEnv) ok(args ...string) string {
 // hostConfig excludes a source's state directory, as a deployment's may.
 var hostConfig = []byte("apiVersion: compa.lowmag.cc/config/v1alpha1\nkind: Config\ncollection: {exclude: [.statedir]}\n")
 
-// caseFolderConfig opts into storing .compa inside the case folder.
+// caseFolderConfig opts into storing the case store inside the case folder.
 var caseFolderConfig = []byte("apiVersion: compa.lowmag.cc/config/v1alpha1\nkind: Config\ncollection: {exclude: [.statedir]}\nstorage: {location: case}\n")
 
 var evidenceID = regexp.MustCompile(`(?m)^(ev-[0-9a-f]{16})\s+(\S+)\s.*?(case \S+(?: comment \S+| artifacts| artifact counts)?)$`)
@@ -161,8 +161,8 @@ func TestOpenAcquiresTheCaseOnce(t *testing.T) {
 	if !strings.Contains(show, "7 items (artifact_counts 1, artifact_overview 1, case_comment 4, case_metadata 1)") || !strings.Contains(show, "subject: Pods on two workers") {
 		t.Errorf("case show:\n%s", show)
 	}
-	if _, err := os.Stat(filepath.Join(e.cases, "00000001", store.DirName)); err == nil {
-		t.Error("default home storage created .compa in the case folder")
+	if _, err := os.Stat(filepath.Join(e.cases, "00000001", store.CaseDirName(store.LoginName()))); err == nil {
+		t.Error("default home storage created a case store in the case folder")
 	}
 	ov := e.ok("evidence", "show", "00000001", first["case 00000001 artifacts"][0])
 	for _, want := range []string{"artifacts of case 00000001 from local directory: 2 attachments", "attachment: 0010-must-gather\nstate: present\n", "attachment: 0020-pods.log\nstate: present\nsize: 24 bytes\nfile: 0020-pods.log\n"} {
@@ -277,8 +277,8 @@ func TestCaseWithoutAFolderIsOfferedItsFetch(t *testing.T) {
 			if !strings.Contains(got, homeStore) {
 				t.Errorf("store not in home directory %q:\n%s", homeStore, got)
 			}
-			if _, err := os.Stat(filepath.Join(e.cases, c.id, store.DirName)); err == nil {
-				t.Errorf("default home storage created .compa in the case folder")
+			if _, err := os.Stat(filepath.Join(e.cases, c.id, store.CaseDirName(store.LoginName()))); err == nil {
+				t.Errorf("default home storage created a case store in the case folder")
 			}
 			if hasNone := strings.Contains(got, "artifacts: none found"); hasNone == c.inFolder {
 				t.Errorf("artifacts none found = %v, want %v:\n%s", hasNone, !c.inFolder, got)
@@ -348,7 +348,7 @@ func TestHomeStoreMovesIntoTheCaseFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := e.runWith(caseFolderConfig, "case", "open", "00000002")
-	if !strings.Contains(out, "moved the store made before the case folder was found from "+home) || !strings.Contains(out, "store: "+filepath.Join(e.cases, "00000002", store.DirName)) {
+	if !strings.Contains(out, "moved the store made before the case folder was found from "+home) || !strings.Contains(out, "store: "+filepath.Join(e.cases, "00000002", store.CaseDirName(store.LoginName()))) {
 		t.Errorf("open:\n%s", out)
 	}
 	if _, err := os.Stat(home); err == nil {
@@ -371,7 +371,7 @@ func TestHomeStoreBesideAFolderStoreIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	folder := filepath.Join(e.cases, "00000002", store.DirName)
+	folder := filepath.Join(e.cases, "00000002", store.CaseDirName(store.LoginName()))
 	f, err := store.Open(folder, "00000002", store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -414,8 +414,8 @@ func TestSharedCaseFolderAllowsConcurrentHomeStores(t *testing.T) {
 	if dirA != filepath.Join(homeA, store.DirName, "cases", "00000001") || dirB != filepath.Join(homeB, store.DirName, "cases", "00000001") {
 		t.Errorf("stores: A=%q B=%q", dirA, dirB)
 	}
-	if _, err := os.Stat(filepath.Join(e.cases, "00000001", store.DirName)); err == nil {
-		t.Error("opening a shared case folder created .compa inside it")
+	if _, err := os.Stat(filepath.Join(e.cases, "00000001", store.CaseDirName(store.LoginName()))); err == nil {
+		t.Error("opening a shared case folder created a case store inside it")
 	}
 }
 

@@ -44,7 +44,7 @@ type Result struct {
 // Run runs the test or catalog tool testID against artifactRoot with the
 // given parameters, through the engine's runner at its default limits. No
 // sandbox and no binary is allowed, so a step that runs a command reports
-// unavailable; the case store, .compa, is never read, nor the credential
+// unavailable; the case store's directories (.compa, .compa-<login>) are never read, nor the credential
 // files named in CredentialFiles.
 func (p *Packages) Run(ctx context.Context, artifactRoot, testID string, params map[string]any) Result {
 	pkg := p.definer(testID)

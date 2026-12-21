@@ -90,6 +90,8 @@ func TestExcludedAttachments(t *testing.T) {
 	e := &Engine{config: mustConfig(t, "collection: {exclude: [.statedir]}")}
 	for a, want := range map[Attachment]bool{
 		{Name: ".compa", Dir: ".compa"}:             true,
+		{Name: ".compa-alice", Dir: ".compa-alice"}: true,
+		{Name: "x", Dir: ".compa-bob/x"}:            true,
 		{Name: ".statedir", Dir: ".statedir"}:       true,
 		{Name: "x", Dir: ".statedir/x"}:             true,
 		{Name: "0010-mg", Dir: "0010-mg"}:           false,

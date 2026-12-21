@@ -162,7 +162,7 @@ func TestStartSessionAndChatSweepHome(t *testing.T) {
 	now := time.Now().UTC()
 	seedCase := func(id string, age time.Duration) string {
 		t.Helper()
-		dir, _, err := store.Location("", home, id)
+		dir, _, err := store.Location("", home, id, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +246,7 @@ func TestStartSessionAndChatSweepHome(t *testing.T) {
 	}
 	for i := range 16 {
 		id := fmt.Sprintf("800000%02d", i)
-		dir, _, err := store.Location("", defHome, id)
+		dir, _, err := store.Location("", defHome, id, "")
 		if err != nil {
 			t.Fatal(err)
 		}

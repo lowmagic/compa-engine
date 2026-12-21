@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lowmagic/compa-engine/internal/collect"
 	"github.com/lowmagic/compa-engine/internal/expert"
 )
 
@@ -49,7 +48,7 @@ func captureKinds(root string, decl []expert.Capture) map[string]bool {
 			if seen++; seen > captureEntries {
 				return true
 			}
-			if depth == 0 && (e.Name() == collect.StoreDir || strings.HasPrefix(e.Name(), ".")) {
+			if depth == 0 && strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
 			for _, k := range marks[e.Name()] {

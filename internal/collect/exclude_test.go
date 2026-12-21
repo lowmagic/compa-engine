@@ -23,6 +23,7 @@ func excludedLayout(t *testing.T) string {
 		".compa/case.db":       "STORE-MARKER\n",
 		".compa/notes.json":    `{"m": "STORE-MARKER"}`,
 		".compa/notes.yaml":    "m: STORE-MARKER\n",
+		".compa-alice/case.db": "OTHER-MARKER\n",
 		".statedir/attach":     "STATE-MARKER\n",
 		"data/ok.log":          "2026-10-01T00:00:00Z ok\n",
 		"data/.compa/kept.txt": "nested\n",
@@ -43,6 +44,7 @@ func excludedLayout(t *testing.T) string {
 	for link, target := range map[string]string{
 		"data/store":  "../.compa",
 		"data/db":     "../.compa/case.db",
+		"data/alice":  "../.compa-alice/case.db",
 		"data/state":  "../.statedir/attach",
 		"tricky":      "data/../.compa",
 		"data/chain1": "chain2",
@@ -72,7 +74,10 @@ func TestExcludedPathsAreRefused(t *testing.T) {
 		prim("read", map[string]any{"path": ".statedir/attach"}),
 		prim("read", map[string]any{"path": "data/store/case.db"}),
 		prim("read", map[string]any{"path": "tricky/case.db"}),
+		prim("read", map[string]any{"path": ".compa-alice/case.db"}),
+		prim("read", map[string]any{"path": "data/alice"}),
 		prim("find", map[string]any{"path": ".compa"}),
+		prim("find", map[string]any{"path": ".compa-alice"}),
 		prim("find", map[string]any{"path": "data/store"}),
 		prim("grep", map[string]any{"pattern": "MARKER", "path": "tricky"}),
 		prim("grep", map[string]any{"pattern": "MARKER", "path": ".compa/case.db"}),
@@ -88,7 +93,7 @@ func TestExcludedPathsAreRefused(t *testing.T) {
 			t.Errorf("%s %v: status %s, reason %q, output %q", st.Primitive, st.Params, rec.Status, rec.Reason, rec.Output)
 		}
 		for _, p := range rec.PathsRead {
-			if strings.HasPrefix(p, ".compa/") || strings.HasPrefix(p, ".statedir/") {
+			if strings.HasPrefix(p, ".compa/") || strings.HasPrefix(p, ".compa-") || strings.HasPrefix(p, ".statedir/") {
 				t.Errorf("%s %v read %s", st.Primitive, st.Params, p)
 			}
 		}
@@ -107,11 +112,11 @@ func TestWalksSkipExcludedPaths(t *testing.T) {
 	} {
 		rec := runIn(r, root, st)
 		out := string(rec.Output)
-		if rec.Status != StatusOK || strings.Contains(out, "MARKER") || strings.Contains(out, ".compa/case.db") || strings.Contains(out, ".statedir") {
+		if rec.Status != StatusOK || strings.Contains(out, "MARKER") || strings.Contains(out, ".compa/case.db") || strings.Contains(out, ".compa-alice") || strings.Contains(out, ".statedir") {
 			t.Errorf("%s %v: status %s %s, output %q", st.Primitive, st.Params, rec.Status, rec.Reason, out)
 		}
 		for _, p := range rec.PathsRead {
-			if strings.HasPrefix(p, ".compa/") || strings.HasPrefix(p, ".statedir/") {
+			if strings.HasPrefix(p, ".compa/") || strings.HasPrefix(p, ".compa-") || strings.HasPrefix(p, ".statedir/") {
 				t.Errorf("%s %v read %s", st.Primitive, st.Params, p)
 			}
 		}
@@ -134,8 +139,10 @@ func TestOnlyTheTopLevelIsExcluded(t *testing.T) {
 	}
 	// With no configured exclusions the store is still excluded, and the
 	// source's state directory is not.
-	if rec := runIn(r, root, prim("read", map[string]any{"path": ".compa/case.db"})); rec.Status == StatusOK {
-		t.Error("read the store with no exclusions configured")
+	for _, path := range []string{".compa/case.db", ".compa-alice/case.db"} {
+		if rec := runIn(r, root, prim("read", map[string]any{"path": path})); rec.Status == StatusOK {
+			t.Errorf("read the store %s with no exclusions configured", path)
+		}
 	}
 	if got := mustOK(t, runIn(r, root, prim("read", map[string]any{"path": ".statedir/attach"}))); !strings.Contains(got, "STATE-MARKER") {
 		t.Errorf("read .statedir/attach = %q", got)
@@ -166,10 +173,13 @@ func TestSandboxDeniesExcludedPaths(t *testing.T) {
 	}
 	for _, a := range [][]string{
 		{"cat", filepath.Join(root, ".compa/case.db")},
+		{"cat", filepath.Join(root, ".compa-alice/case.db")},
+		{"cat", filepath.Join(root, "data/alice")},
 		{"cat", filepath.Join(root, "data/db")},
 		{"cat", filepath.Join(root, "data/store/case.db")},
 		{"cat", filepath.Join(root, ".statedir/attach")},
 		{"ls", filepath.Join(root, ".compa")},
+		{"ls", filepath.Join(root, ".compa-alice")},
 		{"ls", filepath.Join(root, ".statedir")},
 	} {
 		if rec := cmd(a...); rec.Status == StatusOK || strings.Contains(string(rec.Output), "MARKER") || strings.Contains(string(rec.Output), "case.db") {

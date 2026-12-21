@@ -462,8 +462,8 @@ func TestWarmDuringFetchCaseStorageAdoptsHomeStore(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("timed out waiting for warm reference fetch")
 			}
-			if _, err := os.Stat(filepath.Join(artRoot, store.DirName)); err == nil {
-				t.Fatal(".compa existed in artifact root before fetch finished")
+			if _, err := os.Stat(filepath.Join(artRoot, store.CaseDirName(store.LoginName()))); err == nil {
+				t.Fatal("the case store existed in artifact root before fetch finished")
 			}
 			arts.mu.Lock()
 			arts.root = artRoot
@@ -477,7 +477,7 @@ func TestWarmDuringFetchCaseStorageAdoptsHomeStore(t *testing.T) {
 	}
 	defer s.Close()
 
-	wantDir := filepath.Join(artRoot, store.DirName)
+	wantDir := filepath.Join(artRoot, store.CaseDirName(store.LoginName()))
 	if got := s.Store().Dir; got != wantDir {
 		t.Errorf("store dir = %q, want %q", got, wantDir)
 	}

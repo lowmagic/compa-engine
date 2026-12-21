@@ -47,7 +47,7 @@ The line primitives (`grep`, `read`'s line ranges, head and tail, `logs.window`,
 
 ### Exclusions
 
-Some entries directly under the artifact root are never collected. The case store, `.compa`, is always one: a deployment may make the case folder both the store's home and the artifact root. A deployment adds others in `collection.exclude`, such as an artifact tool's own state directory. A primitive refuses an excluded path, and any path whose symlinks lead into one, since an archive may carry a relative link; a walk from the root passes excluded entries by. A refused path says it is excluded rather than that it does not exist.
+Some entries directly under the artifact root are never collected. The case store's directories, `.compa-<login>` (and the unsuffixed `.compa`), are always excluded: a deployment may make the case folder both the store's home and the artifact root, and engineers sharing it each keep their own store there. (`store.TestCaseDirName`, `collect.TestStoreHiddenFromCollection`, `TestExcludedPathsAreRefused`.) A deployment adds others in `collection.exclude`, such as an artifact tool's own state directory. A primitive refuses an excluded path, and any path whose symlinks lead into one, since an archive may carry a relative link; a walk from the root passes excluded entries by. A refused path says it is excluded rather than that it does not exist.
 
 Exclusions name entries at the top level only, not names at any depth: a sandbox mechanism can deny a fixed path cheaply, and matching a name anywhere would mean walking the tree before each command.
 

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lowmagic/compa-engine/internal/casedir"
 	"github.com/lowmagic/compa-engine/internal/expert"
 )
 
@@ -50,7 +51,8 @@ type Runner struct {
 	// empty means the system temporary directory.
 	ScratchParent string
 	// Exclude names entries directly under the artifact root that neither
-	// primitives nor commands may read, beside StoreDir, always excluded.
+	// primitives nor commands may read, beside the case store's
+	// directories (casedir.IsStoreDir), always excluded.
 	Exclude []string
 	// CredentialFiles name the files that hold only credentials, which no
 	// primitive reads at any depth: a base name, or a path such as
@@ -87,11 +89,40 @@ func (r *Runner) Allowing(d time.Duration) *Runner {
 	return &c
 }
 
+// exclusions are the configured entries; the case store's directories are
+// excluded separately, by name, since the engineer's login varies.
 func (r *Runner) exclusions() []string {
-	out := []string{StoreDir}
+	out := make([]string, 0, len(r.Exclude))
 	for _, name := range r.Exclude {
-		if name != StoreDir {
+		if !casedir.IsStoreDir(name) {
 			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// denyPaths are what the sandbox covers under the artifact root: the
+// configured exclusions and every case store directory there, the
+// engineer's own and any other's.
+func (r *Runner) denyPaths(artifactRoot string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		p := filepath.Join(artifactRoot, name)
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	add(casedir.DirName)
+	for _, name := range r.exclusions() {
+		add(name)
+	}
+	if entries, err := os.ReadDir(artifactRoot); err == nil {
+		for _, e := range entries {
+			if casedir.IsStoreDir(e.Name()) {
+				add(e.Name())
+			}
 		}
 	}
 	return out
@@ -493,10 +524,7 @@ func (r *Runner) runCommand(ctx context.Context, a Allowed, argv []string, artif
 	}
 	defer os.RemoveAll(scratch)
 	stderr := newCapped(lim.StderrBytes)
-	var deny []string
-	for _, name := range r.exclusions() {
-		deny = append(deny, filepath.Join(artifactRoot, name))
-	}
+	deny := r.denyPaths(artifactRoot)
 	cmd, err := r.Sandbox.Command(ctx, SandboxSpec{
 		Argv:        append([]string{a.Path}, argv[1:]...),
 		Scratch:     scratch,

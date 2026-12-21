@@ -282,7 +282,7 @@ func (e *Engine) startSessionCase(ctx context.Context, id string, o SessionOptio
 // with no artifact root attached, so warming during fetch never writes to
 // the artifact directory before fetch completes.
 func (e *Engine) openHomeOnly(ctx context.Context, id string, kase Case) (*openCase, error) {
-	dir, _, err := store.Location("", e.home, id)
+	dir, _, err := store.Location("", e.home, id, "")
 	if err != nil {
 		return nil, err
 	}

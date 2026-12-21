@@ -508,3 +508,19 @@ Done when: `make check` passes; `config.TestProfileFallbackAndContextTokens`,
 `openai.TestReasoningContentAndTypedStatusError`, `pricing.TestEstimate`,
 `engine.TestProfileFallbackOnUnsetAPIKeyAnd429AndNeverOnBarred`, `TestEvidenceSearchFTS5AndReranker` and
 `TestDocumentConverterAndSafetyChecker` verify fallback gating, redaction, citation exposure and `nil`/error degradation.
+
+## 32. Case-folder store named for the engineer's login
+
+Status: done
+
+With `storage.location: case`, a case's store lives in `<case folder>/.compa-<login>/`, named for the host login
+(`store.LoginName`), so engineers sharing a case folder each keep their own private store and neither meets the
+other's lock or permissions. Home storage stays under `~/.compa/cases/<case>`. Collection refuses every store
+directory at the artifact root, `.compa` and any `.compa-<login>` (the engineer's own and any other's), in primitives,
+walks and sandboxed commands alike.
+
+Delivers: Evidence storage and retrieval.
+
+Done when: `make check` passes; `store.TestCaseDirName`, `collect.TestStoreHiddenFromCollection`,
+`TestExcludedPathsAreRefused`, `TestSandboxDeniesExcludedPaths` and `engine.TestExcludedAttachments` verify the
+per-login name and exclusion of every engineer's store.

@@ -10,11 +10,9 @@ import (
 	"path"
 	"strings"
 	"syscall"
-)
 
-// StoreDir is the case store's directory. It sits in the case folder, which
-// is the artifact root on the deployment host, so collection never reads it.
-const StoreDir = ".compa"
+	"github.com/lowmagic/compa-engine/internal/casedir"
+)
 
 var errExcluded = errors.New("is excluded from collection")
 
@@ -77,7 +75,7 @@ func CheckExclude(name string) error {
 
 func (a *artifactRoot) excludedTop(rel string) bool {
 	top, _, _ := strings.Cut(rel, "/")
-	return a.exclude[top]
+	return a.exclude[top] || casedir.IsStoreDir(top)
 }
 
 // path cleans p and refuses it when it, or the path its symlinks resolve
