@@ -22,3 +22,5 @@ go.work.sum
 # Credentials
 kubeconfig
 *.kubeconfig
+
+/.state/
